@@ -1,89 +1,117 @@
 'use strict';
 
-// The four springs support one body. Positive pitch raises the nose,
-// positive roll raises the right side. Ground heights are relative to the deck.
+// Suspension lines run down the vehicle's up axis. The mesh in Midnight III
+// already has its wheels at ride height, so add the static sag to the ray length.
 const Suspension = (() => {
-  const { clamp } = GameMath;
-  const { cos, sin, min, max } = Math;
-  const gravity = 20; // 0.008 metres per reference tick squared
+  const { clamp, sub } = GameMath;
+  const { add, scale, dot, speedAt, effectiveMass, apply } = VehicleBody;
+  const { min, max, sin, cos, tan } = Math;
 
   function createWheels(spec) {
     const wheels = [];
+    const rest = 1 / (4 * spec.springForce);
     for (const front of [true, false]) {
       const z = front ? spec.frontAxle : spec.rearAxle;
-      const arm = z - spec.centerForward;
       const bias = front ? spec.springBias : 1 - spec.springBias;
-      const support = front ? spec.centerForward - spec.rearAxle : spec.frontAxle - spec.centerForward;
-      const weight = (gravity * support) / (2 * (spec.frontAxle - spec.rearAxle));
-      const stiffness = 40 * spec.springForce * bias;
       for (const side of [-1, 1]) {
-        const x = side * spec.halfTrack;
-        const damping = (50 * spec.damping) / (1 + ((x * x + arm * arm) * spec.mass) / spec.turnMass);
-        wheels.push({ front, x, z, arm, stiffness, damping, rest: weight / stiffness });
+        wheels.push({ front, x: side * spec.halfTrack, z, rest, bias });
       }
     }
     return wheels;
   }
 
   function reset(car) {
-    car.heave = car.heaveV = car.spring = 0;
+    car.heaveV = car.spring = 0;
     car.lean = car.leanV = car.pitchCar = car.pitchV = 0;
+    car.contacts = 4;
     for (const wheel of car.wheels) {
       wheel.ground = wheel.curb = 0;
       wheel.compression = wheel.rest;
-      wheel.load = (4 * wheel.rest * wheel.stiffness) / gravity;
+      wheel.load = 2 * wheel.bias;
+      wheel.count = 4;
+      wheel.point = [wheel.x, wheel.z, -car.handling.originHeight];
     }
+  }
+
+  function endPoint(spec, frame, wheel) {
+    const axle = add(scale(frame.right, wheel.x), scale(frame.forward, wheel.z));
+    return sub(axle, scale(frame.up, spec.originHeight + wheel.rest * spec.springTravel));
   }
 
   function contact(car, wheel) {
-    const c = cos(car.yaw);
-    const s = sin(car.yaw);
-    const dz = c * wheel.z - s * wheel.x;
-    const droop =
-      car.heave + car.lean * wheel.x + car.pitchCar * wheel.arm - wheel.rest * car.handling.springTravel;
+    const point = wheel.point;
     return {
-      x: car.x + s * wheel.z + c * wheel.x,
-      z: car.z + dz,
-      y: car.elevation + max(wheel.ground, droop) + dz * Math.tan(car.deckSlope),
+      x: car.x + point[0],
+      z: car.z + point[1],
+      y: car.elevation + car.spring + car.handling.originHeight + point[2],
     };
   }
 
-  function support(car, dt) {
-    const { springTravel, mass, turnMass } = car.handling;
-    let lift = -gravity;
-    let roll = 0;
-    let pitch = 0;
-    let grounded = 0;
+  // Intersect each suspension line with the tangent plane at its own road sample.
+  // The draw pass also traces the interpolated pose so the tyres stay on the deck.
+  function trace(car, frame, roadAt, grade = 0) {
+    const spec = car.handling;
     for (const wheel of car.wheels) {
-      const { x, arm, rest, stiffness, damping } = wheel;
-      const height = car.heave + car.lean * x + car.pitchCar * arm - wheel.ground;
-      const velocity = car.heaveV + car.leanV * x + car.pitchV * arm;
-      wheel.compression = clamp(rest - height / springTravel);
-      const spring = wheel.compression * stiffness;
-      wheel.load = min(2, (4 * spring) / gravity);
-      if (!wheel.compression) continue;
-      grounded++;
-      const bottom = max(0, -height - (1 - rest) * springTravel);
-      const force = max(0, spring - damping * velocity) + bottom * 250;
-      lift += force;
-      roll += force * x;
-      pitch += force * arm;
+      const end = endPoint(spec, frame, wheel);
+      let ground;
+      if (roadAt) {
+        const sample = roadAt(car.x + end[0], car.z + end[1]);
+        wheel.curb = sample.curb;
+        wheel.normal = sample.normal;
+        wheel.ground = sample.height - car.elevation;
+        ground = wheel.ground;
+      } else {
+        wheel.normal = [0, -sin(grade), cos(grade)];
+        ground = wheel.ground + end[1] * tan(grade);
+      }
+      const distance = (spec.originHeight + car.spring + end[2] - ground) * wheel.normal[2];
+      const travel = -distance / max(0.001, dot(frame.up, wheel.normal));
+      const stroke = clamp(travel, 0, spec.springTravel + spec.wheelRadius);
+      wheel.point = add(end, scale(frame.up, stroke));
+      wheel.compression = stroke / spec.springTravel;
     }
-    car.heaveV += lift * dt;
-    car.leanV += (roll * mass * dt) / turnMass;
-    car.pitchV += (pitch * mass * dt) / turnMass;
-    return grounded;
   }
 
-  function integrate(car, dt) {
-    const drag = 0.99 ** (50 * dt);
-    car.leanV *= drag;
-    car.pitchV *= drag;
-    car.heave += car.heaveV * dt;
-    car.lean += car.leanV * dt;
-    car.pitchCar += car.pitchV * dt;
-    car.spring = car.heave - car.pitchCar * car.handling.centerForward;
+  function spring(body, wheel, ticks) {
+    const spec = body.spec;
+    const stress = wheel.compression * wheel.bias * spec.springForce;
+    wheel.load = min(2, 8 * stress);
+    wheel.count = wheel.compression > 0 ? 4 : max(0, wheel.count - ticks);
+    wheel.support = stress * spec.mass * 0.016 * ticks;
+    if (wheel.compression) apply(body, wheel.point, scale(wheel.normal, wheel.support));
   }
 
-  return { gravity, createWheels, reset, contact, support, integrate };
+  function damp(body, wheel, ticks) {
+    const { normal } = wheel;
+    const speed = dot(speedAt(body, wheel.point), normal);
+    const target = wheel.normalSpeed * min(1, ticks * body.spec.damping);
+    // Previous dampers may already have removed part or all of this wheel's speed.
+    const delta = clamp(target, min(0, speed), max(0, speed));
+    const mass = effectiveMass(body.spec, sub(wheel.point, body.center), normal);
+    // The executable's spring damping cap is an external variable in GTA Reversed.
+    // Limit rebound to the supporting impulse so the spring cannot pull on the road.
+    const impulse = min(mass * delta, wheel.support);
+    apply(body, wheel.point, scale(normal, -impulse));
+  }
+
+  function support(car, body, surface, ticks) {
+    trace(car, body, surface.roadAt, surface.grade);
+    const { wheels } = car;
+    // The shader indexes wheels by axle. The original suspension iterates by side.
+    const order = [wheels[0], wheels[2], wheels[1], wheels[3]];
+    for (const wheel of order) spring(body, wheel, ticks);
+    for (const wheel of order) wheel.normalSpeed = dot(speedAt(body, wheel.point), wheel.normal);
+    for (const wheel of order) {
+      if (wheel.compression) damp(body, wheel, ticks);
+    }
+
+    // Snapshot every contact before the first tyre changes the body's velocity.
+    car.contacts = 0;
+    for (const wheel of wheels) {
+      wheel.velocity = speedAt(body, wheel.point);
+      if (wheel.count > 0) car.contacts++;
+    }
+  }
+
+  return { createWheels, reset, trace, contact, support };
 })();

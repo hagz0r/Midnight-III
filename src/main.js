@@ -25,7 +25,6 @@ function startGame(canvas) {
   loadArtSettings(state.art);
   const { taxi, session, camera } = state;
   const { climate } = createClimate(state);
-  const rig = createCameraRig(state);
   const audio = createAudio(state);
   const fares = createFares(state, audio);
   const rewards = createRewards(state, audio);
@@ -37,12 +36,14 @@ function startGame(canvas) {
   const geometry = createGeometry(gl);
   const models = createModels(state, geometry);
   const city = createCity(createDistrictBuilder(geometry));
-  const { drawActors } = createActorRenderer(state, gl, programs, models, geometry, city);
-  const particles = createParticles(state, gl, programs, city, audio);
-  const surface = createLensSurface(state, gl, programs.surface);
-  const anime = createAnimeSprites($('animation'), state);
-  const renderer = createRenderer(state, canvas, gl, programs, city, drawActors, particles, surface);
   const driving = createDriving(state, audio, rewards, city);
+  const scene = { ...state, taxi: driving.view };
+  const rig = createCameraRig(scene);
+  const { drawActors } = createActorRenderer(scene, gl, programs, models, geometry, city);
+  const particles = createParticles(scene, gl, programs, city, audio);
+  const surface = createLensSurface(scene, gl, programs.surface);
+  const anime = createAnimeSprites($('animation'), scene);
+  const renderer = createRenderer(scene, canvas, gl, programs, city, drawActors, particles, surface);
 
   const lifecycle = createLifecycle(state, audio, fares, rewards, climate, particles, driving);
   const photoMode = createPhotoMode(state, canvas, lifecycle);
@@ -73,6 +74,7 @@ function startGame(canvas) {
 
   function draw(dt) {
     if (!state.art.preview) simulate(dt);
+    driving.sampleView(camera.cut);
     climate(dt);
     rig.update(dt);
     if (state.art.preview) audio.preview(dt);

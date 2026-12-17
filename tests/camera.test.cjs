@@ -9,6 +9,7 @@ const vm = require('node:vm');
 const context = vm.createContext({});
 for (const script of [
   'core/math',
+  'physics/body',
   'physics/transmission',
   'physics/suspension',
   'physics/vehicle',
@@ -131,7 +132,7 @@ test('a head-on crash and glancing contacts reach the camera through the driving
     const wall = side ? { x: side * 2.15, z: 0, r: 0, hw: 1, hl: 9 } : { x: 0, z: 4, r: 0, hw: 9, hl: 1 };
     const city = { near: [{ X: 0, Z: 0, fixtures: [wall] }] };
     const driving = context.createDriving(sim, { playFX() {} }, sim, city);
-    driving.update(1 / 60);
+    driving.update(1 / 25);
     assert.equal(session.events.length, 1);
     const contact = session.events[0];
     assert.equal(contact.type, 'impact');

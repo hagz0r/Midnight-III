@@ -91,7 +91,7 @@ function createActorRenderer(
   }
   function drawActors(rear = false) {
     function pose(obj, a, b, r, v = 0, h = 0, p = 0) {
-      const roll = v === 1 ? taxi.lean - taxi.deckSlope * sin(taxi.yaw) : 0;
+      const roll = v === 1 ? taxi.lean : 0;
       gl.uniform4f(loc(solid, 'poseFX'), h, p, roll, v === 1 ? taxi.spring : 0);
       gl.uniform4f(loc(solid, 'body'), a, b, sin(r), cos(r));
       gl.uniform1i(loc(solid, 'role'), v);
@@ -161,7 +161,7 @@ function createActorRenderer(
       taxi.yaw,
       1,
       taxi.elevation,
-      taxi.deckSlope * cos(taxi.yaw) + taxi.pitchCar,
+      taxi.pitchCar,
     );
     if (trip.doorOpen > 0)
       pose(

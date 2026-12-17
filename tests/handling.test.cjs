@@ -10,6 +10,7 @@ const vm = require('node:vm');
 const context = vm.createContext({});
 for (const file of [
   'core/math',
+  'physics/body',
   'physics/transmission',
   'physics/suspension',
   'physics/vehicle',
@@ -26,7 +27,7 @@ for (const file of [
   const filename = path.join(__dirname, '../src', file + '.js');
   vm.runInContext(fs.readFileSync(filename, 'utf8'), context, { filename });
 }
-const { createVehicle, step, resetMotion } = vm.runInContext('VehiclePhysics', context);
+const { createVehicle, step, resetMotion, stepSeconds } = vm.runInContext('VehiclePhysics', context);
 const roads = vm.runInContext('Roads', context);
 const { createDriftScore, resolveContact } = context;
 const dry = { rain: 0, ice: 0, grade: 0, curb: 0 };
@@ -35,44 +36,74 @@ const wet = { ...dry, rain: 1 };
 function drive(car, seconds, inputs, surface = dry, drift) {
   const controls = { throttle: 0, reverse: 0, turn: 0, nitro: false, handbrake: false, ...inputs };
   let earned = 0;
-  for (let i = 0; i < Math.round(120 * seconds); i++) {
-    step(car, controls, surface, 1 / 120);
-    if (drift) earned += drift.update(1 / 120, car, true);
+  for (let i = 0; i < Math.round(seconds / stepSeconds); i++) {
+    Object.assign(car, step(car, controls, surface, stepSeconds));
+    if (drift) earned += drift.update(stepSeconds, car, true);
   }
   return earned;
+}
+
+function close(actual, expected, tolerance = 1e-5) {
+  assert.ok(Math.abs(actual - expected) < tolerance, `expected ${expected} ± ${tolerance}, got ${actual}`);
 }
 
 test('the taxi gearbox derives five speed bands from drag, with separate downshifts and reverse', () => {
   const car = createVehicle();
   const { ratios, speedLimit, reverseLimit } = car.handling;
   assert.equal(ratios.length, 6);
-  assert.ok(Math.abs(speedLimit - 40.2) < 1e-6);
-  assert.ok(Math.abs(reverseLimit - 10.05) < 1e-6);
-  assert.ok(Math.abs(ratios[2].up - 16.08) < 1e-6);
+  close(speedLimit, 40.200048);
+  close(reverseLimit, 10.050012);
+  close(ratios[2].up, 16.0802604);
   car.speed = 16.1;
-  drive(car, 1 / 120, { throttle: 1 });
+  drive(car, stepSeconds, { throttle: 1 });
   assert.equal(car.gear, 3);
+  assert.equal(car.driveLoad, 0);
+  assert.equal(car.revs, 0);
   car.speed = 15;
-  drive(car, 1 / 120, {});
+  drive(car, stepSeconds, {});
   assert.equal(car.gear, 3);
   car.speed = 14;
-  drive(car, 1 / 120, {});
+  drive(car, stepSeconds, {});
   assert.equal(car.gear, 2);
   drive(car, 20, { throttle: 1 });
   assert.equal(car.gear, 5);
-  assert.ok(Math.abs(car.speed - speedLimit) < 0.05);
+  // The last wheel impulses can carry the car past the cutoff for one frame.
+  assert.ok(Math.abs(car.speed - speedLimit) <= 2 * car.handling.wheelAcceleration * 0.4 * 50 * 2);
 });
 
-test('braking passes through a stop before reverse and ice extends braking distance', () => {
+// Recorded with a standalone float C++ harness using GTA Reversed 7beed6d's
+// transmission, springs, ProcessWheel and CPhysical with Midnight III's wheel rays.
+test('TAXI launch follows the reference inertia and gear sequence at two ticks per frame', () => {
+  const car = createVehicle();
+  for (const [frames, gear, speed, distance, load] of [
+    [1, 1, 0.007296, 0.000590852, 0.015],
+    [9, 1, 1.95773184, 0.330395073, 0.60742116],
+    [40, 2, 13.2307768, 13.2778625, 0.78011167],
+    [50, 3, 22.2515163, 49.7970734, 0.827255964],
+    [50, 4, 27.6512318, 100.218681, 0.892889857],
+  ]) {
+    drive(car, frames * stepSeconds, { throttle: 1 }, wet);
+    assert.equal(car.gear, gear);
+    close(car.speed, speed, 0.00005);
+    close(car.z, distance, 0.0001);
+    close(car.driveLoad, load);
+  }
+});
+
+test('reverse input brakes above 0.5 m/s and ice extends braking distance', () => {
   function stopDistance(surface) {
     const car = createVehicle();
     car.speed = 25;
-    let distance = 0;
-    for (let i = 0; i < 360 && car.speed > 0; i++) {
-      drive(car, 1 / 120, { reverse: 1 }, surface);
-      distance += car.speed / 120;
+    for (let i = 0; i < 80 && car.speed >= 0.5; i++) {
+      drive(car, stepSeconds, { reverse: 1 }, surface);
+      assert.equal(car.brake, 1);
+      assert.equal(car.pedal, 0);
     }
-    assert.equal(car.speed, 0);
+    assert.ok(car.speed >= 0 && car.speed < 0.5);
+    const distance = car.z;
+    drive(car, stepSeconds, { reverse: 1 }, surface);
+    assert.equal(car.pedal, -1);
+    assert.equal(car.gear, 1);
     drive(car, 0.5, { reverse: 1 }, surface);
     assert.ok(car.speed < 0 && car.gear === 0);
     drive(car, 1, { throttle: 1 }, surface);
@@ -103,9 +134,13 @@ test('keyboard steering builds progressively and releases without starting a dri
   const car = createVehicle();
   car.speed = 18;
   drive(car, 0.15, { throttle: 1, turn: 1 }, wet);
-  assert.ok(car.steer > 0.75 && car.steer < 0.82 && car.yaw > 0.025);
+  close(car.steer, 1 - 0.6 ** 4);
+  assert.ok(car.yaw > 0.025);
   drive(car, 0.85, { throttle: 1, turn: 1 }, wet);
-  assert.ok(car.yaw > 1.1 && car.yaw < 1.4);
+  close(car.yaw, 0.889320791);
+  close(car.heading, 0.988456845);
+  close(car.lean, 0.0208476614);
+  close(car.pitchCar, -0.00457980623);
   drive(car, 0.45, { throttle: 1 }, wet);
   assert.ok(Math.abs(car.yawRate) < 0.08 && car.sliding < 0.01);
 });
@@ -124,50 +159,58 @@ test('a keyboard nudge trims the course without carrying on into a full turn', (
   }
 });
 
-test('full throttle turns the trajectory through 90 degrees on wet roads, including under nitro', () => {
-  // Measure distance along the original approach. Body rotation alone can hide understeer.
-  for (const [kmh, maxDistance, nitro] of [
-    [80, 20, false],
-    [110, 32, false],
-    [140, 46, false],
-    [140, 55, true],
+test('one second of steering reproduces the wet-road C++ trajectory at speed and under nitro', () => {
+  // The chase camera includes the pitch impulse on the first upshift. The cockpit skips it.
+  for (const [kmh, turn, nitro, camera, x, z, yaw, heading, speed] of [
+    [80, 1, false, 0, 7.69052744, 20.5206089, 0.722875237, 0.772585571, 23.20158],
+    [110, 1, false, 0, 7.54777718, 29.1175365, 0.542994678, 0.566467464, 30.6739979],
+    [140, 1, false, 0, 8.47584152, 37.3223038, 0.465649068, 0.476448655, 38.7619286],
+    [80, 1, false, 3, 8.17545223, 20.2427483, 0.755847394, 0.805700719, 23.1651955],
+    [110, 1, false, 3, 8.59519958, 28.7205353, 0.590925574, 0.614154577, 30.6460419],
+    [110, -1, false, 3, -8.59434128, 28.7207546, -0.590940356, -0.614174247, 30.6460381],
+    [140, 1, false, 3, 9.09265423, 37.142643, 0.486102521, 0.496843457, 38.7572784],
+    [140, 1, true, 3, 8.80951881, 38.0174942, 0.440256774, 0.448569387, 40.2304497],
   ]) {
-    for (const side of [-1, 1]) {
-      const state = context.createGameState();
-      const { taxi, session, weather } = state;
-      session.practice = roads.driftPark(0);
-      weather.wetRoad = 1;
-      session.down.KeyW = 1;
-      const driving = context.createDriving(state, { playFX() {} }, {}, { near: [] });
-      for (let i = 0; i < 1200 && taxi.speed * 3.6 < kmh; i++) driving.update(1 / 60);
-      assert.ok(taxi.speed * 3.6 >= kmh);
-      const start = taxi.z;
-      session.down[side > 0 ? 'KeyD' : 'KeyA'] = 1;
-      session.down.ShiftLeft = Number(nitro);
-      for (let i = 0; i < 150 && side * taxi.heading < Math.PI / 2; i++) driving.update(1 / 60);
-      const distance = taxi.z - start;
-      assert.ok(side * taxi.heading >= Math.PI / 2);
-      assert.ok(distance < maxDistance && side * taxi.x > 0.7 * distance);
-      assert.ok(taxi.speed * 3.6 > 0.85 * kmh);
-      assert.ok(Math.abs(taxi.yaw - taxi.heading) < 0.18);
-    }
+    const state = context.createGameState();
+    const { taxi, session } = state;
+    session.practice = roads.driftPark(0);
+    taxi.speed = kmh / 3.6;
+    state.camera.mode = camera;
+    session.down = { KeyW: 1, KeyD: +(turn > 0), KeyA: +(turn < 0), ShiftLeft: +nitro };
+    const driving = context.createDriving(state, { playFX() {} }, {}, { near: [] });
+    for (let i = 0; i < 60; i++) driving.update(1 / 60);
+    close(taxi.x, x, 0.00005);
+    close(taxi.z, z, 0.00005);
+    close(taxi.yaw, yaw);
+    close(taxi.heading, heading);
+    close(taxi.speed, speed, 0.00005);
   }
 });
 
-test('braking into a high-speed turn still changes course in both directions', () => {
-  for (const turn of [-1, 1]) {
-    const car = createVehicle();
-    car.speed = 140 / 3.6;
-    drive(car, 0.5, { turn, reverse: 1 }, wet);
-    assert.ok(car.speed > 20 && car.speed < 30);
-    assert.ok(turn * car.heading > 0.25);
-    assert.ok(turn * car.yawRate > 0);
-  }
+test('wet braking locks the front then the rear, with steering restored when the brake releases', () => {
+  const car = createVehicle();
+  car.speed = 30;
+  const brake = { reverse: 1, turn: 1 };
+  drive(car, stepSeconds, brake, wet);
+  close(car.speed, 28.7621384);
+  close(car.steerAngle, 0.0257791113);
+  assert.deepEqual(
+    Array.from(car.wheels, (w) => w.state),
+    ['locked', 'locked', 'rolling', 'rolling'],
+  );
+  drive(car, stepSeconds, brake, wet);
+  assert.ok(car.wheels.every((w) => w.state === 'locked'));
+  drive(car, 13 * stepSeconds, brake, wet);
+  close(car.speed, 15.9168377, 0.00005);
+  close(car.heading, -0.0000921831);
+  drive(car, 10 * stepSeconds, { throttle: 1, turn: 1 }, wet);
+  close(car.heading, 0.369027764);
+  close(car.yaw, 0.259898931);
 });
 
 test('front-wheel thrust, handbrake and suspension contact act on individual tires', () => {
   const car = createVehicle();
-  drive(car, 0.4, { throttle: 1, nitro: true }, wet);
+  drive(car, 0.48, { throttle: 1, nitro: true }, wet);
   const [left, right, rearLeft, rearRight] = car.wheels;
   assert.equal(left.state, 'spinning');
   assert.equal(right.state, 'spinning');
@@ -180,13 +223,36 @@ test('front-wheel thrust, handbrake and suspension contact act on individual tir
   assert.equal(rearRight.state, 'locked');
   assert.notEqual(left.state, 'locked');
   left.ground = -0.5;
-  drive(car, 1 / 120, { throttle: 1 }, wet);
-  assert.equal(left.state, 'air');
+  drive(car, stepSeconds, { throttle: 1 }, wet);
+  assert.equal(left.count, 2);
   assert.equal(left.load, 0);
+  assert.equal(car.contacts, 4);
+  drive(car, stepSeconds, { throttle: 1 }, wet);
+  assert.equal(left.state, 'air');
+  assert.equal(car.contacts, 3);
   assert.ok(right.load > 0);
   resetMotion(car);
   assert.ok(car.wheels.every((wheel) => wheel.state === 'rolling' && wheel.slip === 0 && wheel.ground === 0));
   assert.equal(car.tireSlip, 0);
+});
+
+test('airborne wheels lose thrust before their contact counters expire, then free-rev', () => {
+  const car = createVehicle();
+  car.spring = 1;
+  drive(car, stepSeconds, { throttle: 1 });
+  close(car.speed, 0);
+  close(car.heaveV, -0.8 * (1 - 0.016 * 0.0011) ** 2);
+  assert.equal(car.contacts, 4);
+  assert.ok(car.wheels.every((wheel) => !wheel.load));
+  const fraction = car.revs;
+  drive(car, stepSeconds, { throttle: 1 });
+  assert.equal(car.contacts, 0);
+  close(car.speed, 0);
+  close(car.driveLoad, 0.1);
+  close(car.revs, fraction + 0.02);
+  drive(car, 1, { throttle: 1 });
+  assert.equal(car.contacts, 4);
+  assert.ok(car.speed > 0);
 });
 
 test('a handbrake tap between frames is consumed once and does not latch a drift angle', () => {
@@ -196,14 +262,32 @@ test('a handbrake tap between frames is consumed once and does not latch a drift
   taxi.speed = 20;
   session.down = { KeyW: 1, KeyD: 1, handbrakeTap: true };
   const driving = context.createDriving(state, { playFX() {} }, {}, { near: [] });
-  driving.update(1 / 240);
+  driving.update(stepSeconds / 2);
   assert.equal(session.down.handbrakeTap, true);
-  driving.update(1 / 240);
+  driving.update(stepSeconds / 2);
   assert.equal(taxi.brake, 1);
   assert.equal(taxi.wheels[2].state, 'locked');
   for (let i = 0; i < 16; i++) driving.update(1 / 30);
   assert.equal(taxi.brake, 0);
   assert.ok(taxi.speed > 18 && taxi.sliding < 0.01);
+});
+
+test('render interpolation samples a separate pose and leaves the next suspension step intact', () => {
+  const state = context.createGameState();
+  const { taxi, session } = state;
+  session.practice = roads.driftPark(0);
+  taxi.speed = 20;
+  session.down = { KeyW: 1, KeyD: 1 };
+  const driving = context.createDriving(state, { playFX() {} }, {}, { near: [] });
+  driving.update(1.5 * stepSeconds);
+  const before = JSON.stringify(taxi);
+  driving.sampleView(false);
+  close(driving.view.z, taxi.z / 2);
+  close(driving.view.yaw, taxi.yaw / 2);
+  assert.notEqual(driving.view.wheels[0].point, taxi.wheels[0].point);
+  assert.equal(JSON.stringify(taxi), before);
+  driving.sampleView(true);
+  assert.equal(driving.view.z, taxi.z);
 });
 
 test('a timed turn with handbrake follows the same path at 30, 60, 120 and 144 Hz', () => {
@@ -245,7 +329,7 @@ test('entry speed and time on the handbrake determine the slide, and front drive
 function driveStraight(z, yaw, offset, viaduct, dt) {
   const state = context.createGameState();
   const { taxi } = state;
-  Object.assign(taxi, { x: roads.warp(z) + offset, z, yaw, heading: yaw, speed: 15, viaduct });
+  Object.assign(taxi, { x: roads.warp(z) + offset, z, yaw, heading: yaw, speed: 15, gear: 2, viaduct });
   state.session.down.KeyW = 1;
   const driving = context.createDriving(state, { playFX() {} }, { dent() {} }, { near: [] });
   driving.update(dt);
@@ -253,17 +337,25 @@ function driveStraight(z, yaw, offset, viaduct, dt) {
 }
 
 test('throttle alone keeps the chosen course across streets, bends and the viaduct', () => {
-  for (const [z, viaduct] of [[0, null], [37, null], [2 * roads.span + 165, 0]]) {
+  for (const [z, viaduct] of [
+    [0, null],
+    [37, null],
+    [2 * roads.span + 165, 0],
+  ]) {
     const yaw = (z === 0 ? Math.PI / 2 : roads.roadAngle(z, 0)) + 0.07;
     const taxi = driveStraight(z, yaw, 0, viaduct, 0.35);
-    assert.ok(taxi.speed > 15);
-    assert.equal(taxi.yaw, yaw);
-    assert.equal(taxi.heading, yaw);
+    if (viaduct === null) assert.ok(taxi.speed > 15);
+    else assert.ok(taxi.pitchCar > 0 && taxi.heaveV > 0 && taxi.speed < 15);
+    assert.equal(taxi.steer, 0);
+    assert.equal(taxi.steerAngle, 0);
+    // The asymmetric wheel projection and the bridge normal can impart a small torque.
+    close(taxi.yaw, yaw, viaduct === null ? 0.00002 : 0.01);
+    close(taxi.heading, yaw, viaduct === null ? 0.00002 : 0.01);
   }
 });
 
 test('the front springs compress before the rear ones as the taxi climbs a curb', () => {
-  const entering = driveStraight(45, Math.PI / 2, 6.65, null, 0.05);
+  const entering = driveStraight(45, Math.PI / 2, 6.65, null, 2 * stepSeconds);
   for (const wheel of entering.wheels) {
     if (wheel.front) {
       assert.ok(wheel.curb > 0.9 && wheel.compression > wheel.rest);
@@ -282,9 +374,10 @@ test('a bridge rail deflects velocity without steering the body along the road',
   const z = 2 * roads.span + 165;
   for (const side of [-1, 1]) {
     const yaw = roads.roadAngle(z, 0) + side * 0.4;
-    const taxi = driveStraight(z, yaw, side * 6.18, 0, 1 / 120);
+    const taxi = driveStraight(z, yaw, side * 6.18, 0, stepSeconds);
     assert.ok(Math.abs(taxi.x - roads.warp(taxi.z)) <= 6.18 + 1e-9);
-    assert.equal(taxi.yaw, yaw);
+    assert.equal(taxi.steerAngle, 0);
+    close(taxi.yaw, yaw, 0.002);
     assert.ok(side * (taxi.heading - roads.roadAngle(taxi.z, 0)) < 0);
   }
 });
@@ -307,7 +400,7 @@ test('two opposite handbrake turns multiply a clean drift and bank exactly once'
   assert.equal(drive(car, 1, { throttle: 1 }, wet, drift), 0);
 });
 
-test('a collision breaks the chain and glancing contact preserves tangential speed', () => {
+test('a collision breaks the chain and defers the wall friction impulse to the next frame', () => {
   const car = createVehicle();
   const drift = createDriftScore();
   car.speed = 26;
@@ -321,6 +414,10 @@ test('a collision breaks the chain and glancing contact preserves tangential spe
   assert.equal(resolveContact(car, -1, 0), 0);
   assert.equal(drift.update(1 / 120, car, false), 0);
   assert.equal(drift.active, false);
+  assert.ok(car.friction.move[1] * tangent < 0);
+  drive(car, stepSeconds, {});
+  assert.equal(car.friction, null);
+  assert.ok(Math.abs(Math.cos(car.heading) * car.speed) < Math.abs(tangent));
 });
 
 test('an off-centre impact transfers momentum to yaw on the struck side', () => {
@@ -343,8 +440,11 @@ test('a rear-end impact transfers momentum along the lane and separates the cars
   const [, nx, nz, arm] = context.penetration({ x: 0, z: 0, r: 0 }, other);
   assert.equal(resolveContact(car, nx, nz, arm, other), 15);
   assert.ok(Math.abs(car.speed + other.v - 35) < 1e-6);
-  assert.ok(Math.abs(other.v - car.speed - 0.75) < 1e-6);
-  assert.equal(car.yawRate, 0);
+  const bumperArm = 0.72 - 0.25 - 0.35;
+  const impulse = (1.05 * 15) / (2 / 1450 + bumperArm ** 2 / 4056.4);
+  close(other.v, 10 + impulse / 1450);
+  close(car.pitchV, -(impulse * (0.8 * (0.72 - 0.35) - 0.25)) / 4056.4);
+  close(car.yawRate, 0);
   assert.equal(resolveContact(car, nx, nz, arm, other), 0);
 });
 

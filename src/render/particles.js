@@ -304,7 +304,7 @@ function createParticles(
       const dz = b * uz - a * ux;
       glow(
         taxi.x + a * uz + b * ux,
-        Y + taxi.elevation + taxi.spring + taxi.deckSlope * dz + b * taxi.pitchCar + a * taxi.lean,
+        Y + taxi.elevation + taxi.spring + b * taxi.pitchCar + a * taxi.lean,
         taxi.z + dz,
         ...rest,
       );

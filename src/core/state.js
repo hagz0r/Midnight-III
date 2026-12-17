@@ -26,12 +26,8 @@ function createGameState() {
     art: ArtProfiles.create(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches),
     taxi: {
       ...VehiclePhysics.createVehicle(),
-      x: 0,
-      z: 0,
       lightsOn: 1,
       nitro: 1,
-      elevation: 0,
-      deckSlope: 0,
       branch: 0,
       viaduct: null,
       curbLevel: 0,
