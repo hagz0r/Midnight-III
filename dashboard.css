@@ -94,3 +94,65 @@
   @keyframes printShot {from{opacity:0;filter:brightness(3)}}
 }
 @media(max-width:690px){#souvenirs,#rearGlass{display:none}}
+
+/* Black enamel, rubbed edges and a relay lamp. Keep the counter independent
+   of the trim so that changing digit widths never moves the photographs. */
+#hud:not(.intro) #place #state {
+  display:block;position:relative;padding:0;min-width:0;width:clamp(175px,19vw,352px);
+  border:2px solid #663e22;border-radius:8% / 19%;isolation:isolate;
+  background:
+    radial-gradient(circle at 95% 14%,#2c1308 .8%,#a27044 1.2%,#100907 2%,transparent 2.6%),
+    radial-gradient(circle at 7% 86%,#130901 1%,#93603b 1.7%,#1b100c 3%,transparent 3.3%),
+    repeating-linear-gradient(174deg,transparent 0 6px,#f2c58b0b 6px 7px,transparent 8px 12px),
+    linear-gradient(105deg,#140907,#443023 39%,#160b08 69%,#392316);
+  box-shadow:inset 1px 2px 2px #d69253,inset -1px -3px 4px #030100,0 0 0 3px #110803,0 6px 12px #0009;
+}
+#state canvas {width:100%;height:auto;position:relative;z-index:2}
+#hud #place #state:before {
+  content:'TAXI  METER';left:22%;top:29%;width:73%;height:58%;border-radius:6% / 15%;
+  background:linear-gradient(170deg,#2c0803,#070201 70%,#230c06);
+  color:#dfa76d;letter-spacing:.065em;white-space:pre;line-height:0;
+  text-indent:-7%;padding-top:0;box-shadow:inset 0 0 6px 2px #000,0 1px 1px 1px #93613a,0 -2px 1px #120601;
+  font-size:0;
+}
+#hud #place #state:after {
+  content:'';position:absolute;left:5%;top:31%;width:12%;height:32%;border-radius:12%;
+  border:1px solid #694636;background:linear-gradient(135deg,#38241b,#100b0a 70%,#442a1b);
+  box-shadow:0 0 0 3px #130906,0 1px 1px 4px #674224,inset 1px 1px 2px #000;
+}
+#hud #place #state.busy:after{
+  background:radial-gradient(#fff7ae 2%,#ff9b00 27%,#ff3c00 61%,#760c00 89%);
+  box-shadow:0 0 0 2px #9e3407,0 0 11px 4px #ff4800ba,inset 1px 1px 3px #ffd180;
+  animation:relay 1.5s ease-in-out infinite alternate;
+}
+@keyframes relay {to{filter:brightness(.78)}}
+#souvenirs canvas {width:100%;height:auto}
+#souvenirs span {filter:sepia(.17) contrast(1.13);border:1px solid #af8155;isolation:isolate}
+#souvenirs span:first-child {z-index:1}
+#souvenirs span:before {z-index:3;opacity:.88;background:linear-gradient(98deg,#936632bd,#e5b06bc4,#ab6e33de);box-shadow:0 1px 2px #38210c6b}
+#souvenirs span:after{content:'';position:absolute;inset:0;pointer-events:none;mix-blend-mode:multiply;opacity:.69;
+ background:radial-gradient(ellipse at 23% 90%,#71442269 0 4%,transparent 5%),radial-gradient(ellipse at 84% 94%,#7840236a 0 6%,transparent 7%),url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='136' height='168'%3E%3Cfilter id='a'%3E%3CfeTurbulence baseFrequency='.094' numOctaves='4' seed='49'/%3E%3CfeColorMatrix values='0 0 0 0 .42 0 0 0 0 .24 0 0 0 0 .1 4 0 0 0 -2.05'/%3E%3C/filter%3E%3Cpath fill='white' filter='url(%23a)' d='M0 0h136v168H0z'/%3E%3C/svg%3E")}
+#hud.intro #souvenirs,#souvenirs:empty {display:none}
+@media(min-width:691px){
+ #hud:not(.intro) #radio {
+   padding:0;background:#120905 url(radio-shell.png) 28% 49% / 109% 166% no-repeat;
+   width:clamp(300px,28vw,480px);height:auto;aspect-ratio:4.79;
+   overflow:hidden;border:1px solid #68462e;border-radius:9px;bottom:2vh;
+   box-shadow:0 5px 14px #000c,inset 0 1px 2px #d6a46e;
+ }
+ #hud:not(.intro) #radio:before,#hud:not(.intro) #radio:after{display:none}
+ #hud:not(.intro) #radio span:last-child {
+   position:absolute;left:20.2%;top:35%;height:43%;width:61.3%;padding:0;
+   display:flex;align-items:center;box-shadow:inset 0 0 7px #080200;
+   background:linear-gradient(#0b0300,#250901 76%,#160402);
+ }
+ #hud:not(.intro) #radio small,#radio .presets{display:none}
+ #hud:not(.intro) #track {width:72%;text-align:left;padding-left:5%;margin:0;letter-spacing:-.045em;font:600 clamp(10px,.86vw,15px) monospace;color:#ff9323;text-shadow:0 0 4px #ff3d00}
+ #hud:not(.intro) #radio #eq {position:absolute;z-index:2;bottom:23%;height:28%;right:19.8%;width:15%;gap:2px}
+ #radio #eq i{width:9%;border-radius:0;background:#ff820e;box-shadow:0 0 4px #ff3e00}
+ #hud #dash .row{top:44%;left:80%;gap:3px;color:white;line-height:1;text-shadow:1px 2px 2px #000}
+ #hud #dash #gear{font-size:clamp(16px,1.65vw,27px);border:0}
+ #hud #dash #unit{color:#eee;font-size:clamp(10px,1vw,17px)}
+ #hud #dash #speed{font-size:clamp(22px,2.3vw,39px)}
+}
+@media(max-width:690px){#hud:not(.intro) #place #state{width:115px}#hud #place #state:after{box-shadow:none}}

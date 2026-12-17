@@ -74,3 +74,27 @@ test('V5 mirror samples every story, respects silent beats and masks the driver'
     assert.equal(samples.some(w=>w<50),s.id!=='STRANGER');
   }
 });
+
+test('Bruges deck clears the parapets and Kowloon has two independent splits', () => {
+  const ctx = vm.createContext({});
+  for (const file of ['core/math','world/roads','render/materials','render/geometry','world/district-builder','physics/collision'])
+    vm.runInContext(fs.readFileSync(path.join(__dirname,'src',file+'.js'),'utf8'),ctx);
+  const roads = vm.runInContext('Roads',ctx);
+  const gl = new Proxy({ bufferData(_,data){ assert.ok(data.every(Number.isFinite)); } },
+    {get:(o,k)=>o[k]||(()=>{})});
+  const {district} = ctx.createDistrictBuilder(ctx.createGeometry(gl));
+  const fixtures = [district(0,17),district(0,18)].flatMap(t=>t.fixtures);
+  for(let z=2200;z<=2280;z++){
+    const deck=roads.crossing(0,z);
+    const xAt=p=>roads.crossing(0,p)?.x??roads.warp(p);
+    const r=Math.atan((xAt(z+1)-xAt(z-1))/2);
+    for(const side of [-1,1]){
+      const car={x:deck.x+side*1.82,z,r};
+      assert.ok(!fixtures.some(ob=>ctx.penetration(car,ob)), 'blocked lane at '+z);
+    }
+  }
+  assert.equal(roads.crossing(0,2200).h,0);
+  assert.equal(Math.abs(roads.crossing(0,2280).shift),0);
+  district(0,36);
+  assert.ok(roads.fork(248)>0 && roads.fork(380)===0 && roads.fork(524)>0);
+});
