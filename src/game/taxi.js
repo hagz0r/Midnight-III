@@ -12,13 +12,12 @@ function createFares({ trip, session, taxi }, audio) {
     distRide = 0,
     story = -1,
     quietTill = 0,
-    waitingDist = 0,
+
     callAt = -99;
   let passTarget = null,
     passSign = 0,
     passUntil = 0,
-    passRange = 0,
-    lastCue = -1;
+    passRange = 0;
 
   const stops = [
     'Кинотеатр «Палас»',
@@ -34,11 +33,12 @@ function createFares({ trip, session, taxi }, audio) {
     playFX('door', 0.48, 1.07 + rnd() * 0.11, 0, 0.49, 0.42, 2750);
     playFX('metal', 0.094, 1.75, 0.037, 0.119, 0.39, 4700);
   }
-  function restHail(t = 27 + rnd() * 18) {
+  function restHail(t = 2.5) {
+    trip.waiting = [];
     trip.target = null;
     hailed = false;
     quietTill = session.time + t;
-    waitingDist = 0;
+
     waitTime = 0;
   }
   function resetJob() {
@@ -48,23 +48,52 @@ function createFares({ trip, session, taxi }, audio) {
     trip.stopName = 'Пассажир';
     trip.subtitleTime = 0;
     trip.fare = distRide = 0;
-    restHail(19 + rnd() * 11);
+    restHail(0.5);
   }
-  function newHail() {
-    let dir = Math.sign(cos(taxi.yaw)) || 1;
-    let a = Math.round((taxi.x - warp(taxi.z)) / 128) * 128,
-      b = taxi.z + dir * 72;
-    if (abs(delta(b)) < 17) b += dir * 27;
-    if (abs(sin(taxi.yaw)) > 0.71) {
-      dir = Math.sign(sin(taxi.yaw));
-      b = Math.round(taxi.z / 128) * 128 - dir * (8.12 + avenue(Math.round(taxi.z / 128)));
-      a = taxi.x - warp(b) + dir * 72;
-      if (abs(delta(a)) < 17) a += dir * 28;
-    } else a += dir * (8.12 + avenue(Math.round(a / 128)));
-    trip.target = [a + warp(b), b];
-    hailed = false;
+  // Reserve a story per curb. Only boarding consumes it from the shuffled cycle.
+  let deck = [], refresh = 0;
+  const reserved = new Map();
+  function nearby() {
+    if (trip.target && session.time < refresh) return;
+    refresh = session.time + .22;
+    if (!deck.length) {
+      deck = stories.map((_, i) => i);
+      for (let i = deck.length-1; i > 0; i--) {
+        const j = floor(Math.random() * (i+1));
+        [deck[i],deck[j]] = [deck[j],deck[i]];
+      }
+      if (deck[0] === trip.guest) deck.reverse();
+    }
+    const x = Math.round((taxi.x-warp(taxi.z))/128), z = Math.round(taxi.z/128);
+    const points = [];
+    function add(u,v) {
+      const a = u+warp(v), dx = a-taxi.x, dz = v-taxi.z;
+      if (bridgeAxis(a,v) !== null && arch(localZ(v)) > 0) return;
+      const key = u+','+v;
+      const pos = trip.target?.[0] === a && trip.target[1] === v ? trip.target : [a,v];
+      const d = hypot(dx,dz);
+      if (trip.exitPt && hypot(a-trip.exitPt[0],v-trip.exitPt[1])<26) return;
+      const behind = dx*sin(taxi.yaw)+dz*cos(taxi.yaw) < -8;
+      const held = pos === passTarget && session.time < passUntil && d < passRange;
+      points.push({key,pos,score:held ? -1 : d+(behind ? 38 : 0)-(pos===trip.target ? 9 : 0)});
+    }
+    for(let i=x-1;i<=x+1;i++) for(let j=z-1;j<=z+1;j++) {
+      const sign = (i+j)&1 ? 1 : -1;
+      add(i*128+sign*(8.12+avenue(i)),j*128+sign*43);
+      add(i*128-sign*46,j*128+sign*(8.12+avenue(j)));
+    }
+    const pool = points.sort((a,b)=>a.score-b.score).slice(0,min(deck.length,7));
+    for(const key of reserved.keys()) if(!pool.some(p=>p.key===key)) reserved.delete(key);
+    const free = deck.filter(id=>![...reserved.values()].includes(id));
+    trip.waiting = pool.map(p=>{
+      if (!reserved.has(p.key)) reserved.set(p.key,free.shift());
+      const id = reserved.get(p.key);
+      return {...p,id,cast:stories[id].cast};
+    });
+    const first = trip.waiting[0];
+    if (trip.target !== first?.pos) { waitTime = 0; hailed = false; }
+    trip.target = first?.pos || null;
     trip.stopName = 'Пассажир';
-    waitTime = 0;
   }
   function destination() {
     let i = Math.round((taxi.x - warp(taxi.z)) / span),
@@ -103,17 +132,11 @@ function createFares({ trip, session, taxi }, audio) {
       return;
     }
     if (!trip.riding && taxi.viaduct !== null) {
-      if (trip.target) restHail(11);
+      if (trip.target) restHail(.3);
       return;
     }
-    if (!trip.target) {
-      waitingDist += abs(taxi.speed) * dt;
-      if (session.time >= quietTill && waitingDist > 85) {
-        newHail();
-        if (bridgeAxis(...trip.target) !== null && arch(localZ(trip.target[1])) > 0) restHail(8);
-      }
-      return;
-    }
+    if (!trip.riding && session.time >= quietTill) nearby();
+    if (!trip.target) return;
     let d = hypot(trip.target[0] - taxi.x, trip.target[1] - taxi.z);
     if (d < 24 && taxi.speed > 2) {
       let c = trip.target[0] - warp(trip.target[1]),
@@ -130,10 +153,6 @@ function createFares({ trip, session, taxi }, audio) {
           callAt = session.time;
           words('Такси!', 1.5);
         }
-      }
-      if (d > 125 || (hailed && d > 82 && !(trip.target === passTarget && session.time < passUntil))) {
-        restHail();
-        return;
       }
     } else {
       distRide += abs(taxi.speed) * dt;
@@ -156,6 +175,12 @@ function createFares({ trip, session, taxi }, audio) {
           } else u = taxi.x;
           trip.target = [u, w];
         }
+        const pick = trip.waiting[0];
+        trip.guest = pick.id;
+        trip.cast = pick.cast;
+        deck.splice(deck.indexOf(pick.id),1);
+        reserved.delete(pick.key);
+        trip.waiting = [];
         trip.boarding = 1.47;
         trip.subtitleTime = 0;
       } else {
@@ -204,7 +229,7 @@ function createFares({ trip, session, taxi }, audio) {
     )
       return true;
     return (
-      abs(along) < 13 || (abs(facing) > 0.5 && along * facing >= 0 && abs(along) < (trip.riding ? 56 : 44))
+      abs(along) < 13 || (trip.riding && abs(facing) > 0.5 && along * facing >= 0 && abs(along) < (trip.riding ? 56 : 44))
     );
   }
   function pathTo() {
@@ -274,76 +299,55 @@ function createFares({ trip, session, taxi }, audio) {
     return out;
   }
 
-  // A miniature animated insert sits over the live, reversed road.
   const stories = [
-    { text: 'По песку я хожу без ритма. А твой мотор слышно за километр.', id: 'PAUL' },
-    { text: 'Мёрф, я слышу. Ты только часы не выбрасывай.', id: 'COOPER' },
-    { text: 'Не бери. Майкл до сих пор думает, что я ему верю.', id: 'VITO' },
-    { text: 'Из двести тридцать седьмого не звонили? Я оставил там последнюю страницу.', id: 'JACK' },
-    { text: 'Я заплатил за двоих. Мама не любит, когда её считают багажом.', id: 'NORMAN' },
-    { text: 'Хэл, ты в прошлый раз тоже сказал, что это неисправность.', id: 'DAVE' },
-    { text: 'Генри смеялся, ещё когда я только открывал рот. А ты даже не моргнул.', id: 'TOMMY' },
-    { text: 'Запомни: Тихиро. Сэн пусть остаётся у Юбабы.', id: 'CHIHIRO' },
-    {
-      text: 'Если она попросит включить песню CHAM!, не включай. Там мой голос, и она это знает.',
-      id: 'MIMA',
-    },
-    {
-      text: 'Я назвала её Ханной. С любой стороны читается одинаково. Жаль, время так не читается.',
-      id: 'LOUISE',
-    },
-    { text: 'Я поставил на Гарнетта. Камень, видимо, поставил на тебя.', id: 'HOWARD' },
-    { text: 'Рик всегда говорил, что дублёра не видно. А ты, похоже, видишь нас обоих.', id: 'CLIFF' },
-    { text: 'Элай говорил, что слышит Бога. Пусть теперь скажет, что стучит под полом.', id: 'DANIEL' },
-    { text: 'Дженни рядом можно? Она на сиденье не полезет. Ну, если не позвать.', id: 'PADRAIC' },
-    { text: 'Кен, я же сказал: в башню я не полезу.', id: 'RAY' },
-    { text: 'Про Комнату забудь. Она исполняет то, чего ты хочешь, а не то, что ты скажешь.', id: 'STALKER' },
-    { text: 'Я Голди после той ночи нигде не видел. Почему у тебя в салоне её духи?', id: 'MARV' },
-    { text: 'В больнице было так же тихо. Худшее началось, когда мне ответили.', id: 'JIM' },
-    { text: 'Курц знал моё имя до того, как я представился. Ты тоже?', id: 'WILLARD' },
-    { text: 'Джерри считал, что мне рано в эфир. Слышишь? Они уже не согласны.', id: 'RUPERT' },
+    {"id": "NIKA", "cast": [0], "lines": [[0, 0, "Можно музыку потише?"], [1, 0, "Да. Еду уже"], [1, 0, "Нет, всё нормально"], [2, 0, "Спасибо"]]},
+    {"id": "ANTON", "cast": [1], "lines": [[0, 1, "Там недалеко, да? Я просто на сорок минут раньше вышел"], [1, 1, "Привет. Это тебе. Нет... Привет, хорошо выглядишь"], [1, 1, "Мам, я доехал почти. Мам, ну не сейчас"], [2, 1, "Слушайте, а цветы сразу дать или когда сядем?"], [2, 1, "Ладно. Сразу"]]},
+    {"id": "MARA", "cast": [2, 3], "lines": [[0, 3, "Да ладно тебе. Хорошо же сидели"], [0, 2, "Вить, просто домой"], [1, 2, "Не надо"], [1, 3, "Да что с тобой?"], [1, 2, "Убери руку"], [1, 3, "О господи"], [2, 2, "Остановите здесь, пожалуйста"], [2, 3, "Мы же не приехали"], [2, 2, "Я приехала"]]},
+    {"id": "ILYA", "cast": [4], "lines": [[0, 4, "Доброй ночи"], [1, 4, "Да, я выехал. Не буди её. Утром поздравлю"], [1, 4, "У дочки день рождения. Восемь уже"], [2, 4, "Спасибо, командир. Спокойной смены"]]},
+    {"id": "GRISHA", "cast": [5], "lines": [[0, 5, "Брат, я абсолютно нормальный. Сразу говорю"], [1, 5, "У тебя пакет есть?.. Нет, нет, просто спрашиваю"], [1, 5, "А окно можно? Вообще прекрасная машина у тебя"], [1, 5, "Всё. Победили"], [2, 5, "Тебе пять звёзд. Машине — отдельно пять"]]},
+    {"id": "LEV", "cast": [6], "lines": [[0, 6, "Салон не испачкаю. Не переживайте"], [1, 6, "Я? Упал"], [1, 6, "На лестнице. Да, несколько раз"], [2, 6, "Удачной ночи. У меня она, в принципе, уже закончилась"]]},
+    {"id": "TAMARA", "cast": [7], "lines": [[0, 7, "Добрый вечер. Вы не спите ещё?"], [1, 7, "Два взяла опять"], [1, 7, "Молодой человек, хлеб едите?"], [1, 7, "Ладно, оставлю вам"], [2, 7, "Спасибо, сынок. Поешьте чего-нибудь горячего"]]},
+    {"id": "DINA", "cast": [8], "lines": [[0, 8, "Извините, что долго. Тяжёлый чемодан"], [1, 8, "Ключи в прихожей"], [1, 8, "Нет. Не жди"], [1, 8, "Можно музыку чуть громче?"], [2, 8, "Спасибо"]]},
+    {"id": "ARTUR", "cast": [9, 10], "lines": [[0, 9, "Я же сказал, не надо было трогать ничью!"], [0, 10, "Ты мне телефон из рук вырвал"], [1, 9, "Зато какой был гол"], [1, 10, "Нам забили"], [1, 9, "Ну так всё равно красивый"], [2, 10, "Ты за такси платишь"], [2, 9, "А вот это уже спорно"]]},
+    {"id": "EMIL", "cast": [11], "lines": [[0, 11, "Вы когда-нибудь видели, как восемь человек одновременно жалеют, что пришли?"], [1, 11, "Я сегодня видел"], [1, 11, "Микрофон, кстати, работал прекрасно"], [1, 11, "Да, мам. Хорошо прошло. Полный зал"], [2, 11, "Спасибо. Завтра ещё раз попробую"]]},
+    {"id": "LORA", "cast": [12], "lines": [[0, 12, "Вы в театр ходите?"], [0, 12, "Правильно. Поздно заканчивается"], [1, 12, "Нет, не жду никого. Уже домой"], [1, 12, "Две минуты. Из двух часов — две минуты"], [2, 12, "Спасибо, дорогой"]]},
+    {"id": "ROMAN", "cast": [13], "lines": [[0, 13, "Зарядки нет случайно? Два процента"], [1, 13, "Я не пропал. Я в машине. Слушай, завтра к обеду..."], [1, 13, "Да понял я!"], [1, 13, "Ну вот. Хоть поговорить перестанут"], [2, 13, "Сколько? Сейчас, сейчас. Наличными можно?"]]},
+    {"id": "MILA", "cast": [14], "lines": [[0, 14, "Если усну, разбудите, пожалуйста"], [2, 14, "Ой. Уже? Простите. Спасибо вам"]]},
+    {"id": "BORIS", "cast": [15], "lines": [[0, 15, "Давайте по навигатору. Я давно здесь не был"], [1, 15, "Да, забрал документы"], [1, 15, "А костюм мне оставить или отвезти обратно?"], [1, 15, "Хорошо"]]},
+    {"id": "ALISA", "cast": [16], "lines": [[0, 16, "Здравствуйте. Простите, сейчас"], [1, 16, "Слушай, я не хотела при всех. Я просто..."], [1, 16, "Фотографии скинь мне, пожалуйста. Только не удаляй пока"], [2, 16, "Спасибо. Спокойной ночи"]]},
+    {"id": "EDGAR", "cast": [17], "lines": [[0, 17, "Коллега, получается. Тоже ночами?"], [1, 17, "Я двадцать лет ночью работаю. Днём дома все разговаривают, а мне спать надо"], [1, 17, "В отпуске, кстати, тоже ночью не сплю. Сижу на кухне"], [2, 17, "Ну, держись. Увидимся на смене"]]},
+    {"id": "SONYA", "cast": [18], "lines": [[0, 18, "Не спрашивайте. Я не сбежала"], [1, 18, "Я за картошкой. Да, в платье. А в чём мне ещё ехать?"], [1, 18, "Там восемь часов кормят, а я вообще ничего не ела!"], [2, 18, "Вы первый, кому я сегодня сказала спасибо не по очереди"]]},
+    {"id": "HAN", "cast": [19], "lines": [[0, 19, "Ох. Всё, домой"], [1, 19, "Блин"], [1, 19, "Слушай, а мы его вообще не показываем. Только её лицо. Он говорит за кадром. Да, всё выкидываем, что сегодня сняли"], [1, 19, "Убей меня завтра"], [2, 19, "Спасибо. Хорошая поездка получилась"]]},
+    {"id": "EVA", "cast": [20], "lines": [[0, 20, "Я не опоздаю?"], [1, 20, "Это мама. Да, это я с другого номера"], [1, 20, "Ну, конечно. Работа есть работа"], [1, 20, "Я всё равно приеду. Передам гостинцы"], [2, 20, "Здесь хорошо. Спасибо, что не торопили"]]},
+    {"id": "MARK", "cast": [21], "lines": [[0, 21, "Добрый вечер. Как в заказе"], [1, 21, "Нет. Я ничего не знаю"], [1, 21, "Не звони сюда больше"], [2, 21, "Сдачи не надо"]]},
+    {"id": "PAVEL", "cast": [22], "lines": [[0, 22, "Добрый вечер"], [1, 22, "Это динозавр. Я съел твоего папу и теперь еду к тебе"], [1, 22, "Спокойной ночи, дружок. Завтра увидимся. Люблю тебя"], [2, 22, "Спасибо большое"]]},
+    {"id": "YUN", "cast": [23, 24], "lines": [[0, 24, "Ты точно не замёрз?"], [0, 23, "Нет"], [1, 24, "Ты вообще домой хочешь?"], [1, 23, "Не особо"], [1, 24, "Я тоже"], [2, 23, "Спасибо"], [2, 24, "Пошли"]]},
+    {"id": "ADAM", "cast": [25], "lines": [[0, 25, "Добрый вечер. О, Midnight FM"], [1, 25, "Я эту песню два года в эфир ставил. Первый раз дослушаю, наверное"], [2, 25, "Спасибо. Хороший у вас эфир"]]},
+    {"id": "RAYA", "cast": [26], "lines": [[0, 26, "Здравствуйте. Я впереди сяду? А, ладно"], [1, 26, "Вставай через час. Завтрак на столе"], [1, 26, "Нет, я не забыла. Тебе за экзамен сегодня переведу"], [1, 26, "У них сейчас экзамены. Я уже нервничаю больше неё"], [2, 26, "Хорошего вам дня. Ну, или ночи ещё"]]},
+    {"id": "STRANGER", "cast": [27], "lines": []},
   ];
   function seatPassenger() {
-    trip.guest = trip.rides % stories.length;
     trip.seatAt = session.time;
-    lastCue = -1;
-    trip.sayAt = [4, 4, 4.8, 3.4, 4.6, 4.5, 4.2, 4, 4.6, 5.2, 3.5, 4.7, 5, 4.75, 4.35, 4.2, 4, 5.5, 4.6, 5.8][
-      trip.guest
-    ];
+    trip.mouthUntil = 0;
+    trip.speaker = trip.cast[0];
+    trip.nextLine = session.time + 1.6;
+    trip.line = 0;
+    trip.length = hypot(taxi.x-trip.target[0], taxi.z-trip.target[1]);
   }
   function playScene() {
-    if (trip.guest < 0 || !trip.riding) return;
-    let t = session.time - trip.seatAt;
-    let cues = {
-      2: [[2.46, 'ring']],
-      3: [[0.48, 'door']],
-      4: [[1.73, 'door']],
-      9: [
-        [1, 'rubber'],
-        [3.93, 'rubber'],
-      ],
-      14: [[3.4, 'bell']],
-      15: [[3.1, 'metal']],
-      17: [[3.36, 'breath']],
-      19: [
-        [0.81, 'clap'],
-        [4.7, 'clap'],
-      ],
-    };
-    for (let [at, k] of cues[trip.guest] || [])
-      if (lastCue < at && t >= at)
-        playFX(
-          k,
-          k === 'rubber' ? 0.08 : 0.3,
-          k === 'bell' ? 0.79 : 1,
-          0,
-          k === 'clap' ? (at > 4 ? 0.17 : 3.37) : k === 'breath' ? 2.1 : k === 'bell' ? 2.2 : 0.59,
-        );
-    if (lastCue < trip.sayAt && t >= trip.sayAt) {
-      let s = stories[trip.guest].text;
-      words(s, max(6, s.length * 0.094), true);
-    }
-    lastCue = t;
+    const cue = stories[trip.guest].lines[trip.line];
+    if (!cue || session.time < trip.nextLine) return;
+    const [phase, speaker, text] = cue;
+    const remaining = hypot(taxi.x-trip.target[0], taxi.z-trip.target[1]);
+    if (phase === 1 && distRide < trip.length * .18 && session.time-trip.seatAt < 12) return;
+    if (phase === 2 && remaining > 170) return;
+    trip.speaker = speaker;
+    trip.line++;
+    const duration = max(1.5, text.length * .083 + .62);
+    trip.spokeAt = session.time;
+    trip.mouthUntil = session.time + duration - .32;
+    trip.nextLine = session.time + duration + (phase === 1 ? 1.6 : .45);
+    words(text, duration);
   }
   return { duty, jobs, canStop, restHail, resetJob, pathTo, stories };
 }
