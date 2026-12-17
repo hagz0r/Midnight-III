@@ -183,6 +183,10 @@ if (vehicle && role == 1) {
   }
   wp = chassis * wp + vec3(body.x, poseFX.x + axle.z, body.y);
   n = chassis * n;
+} else if (vehicle && role == 3) {
+  wp.y -= poseFX.y;
+  wp = chassis * wp + vec3(body.x, poseFX.x + poseFX.y, body.y);
+  n = chassis * n;
 } else if (vehicle) {
   wp.y += poseFX.y * wp.z + poseFX.x;
   wp.z -= poseFX.y * (pos.y - .42);

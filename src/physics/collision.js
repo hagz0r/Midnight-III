@@ -1,6 +1,6 @@
 'use strict';
 
-// Lane planning for traffic only. Both agents follow the road centreline.
+// Cheap footprint test for seeding distant traffic and reserving race routes.
 function penetration(a, b) {
   const { abs, sin, cos } = Math;
   const dx = a.x - b.x,
@@ -58,7 +58,10 @@ const VehicleCollision = (() => {
     const force = scale(direction, min(impulse, limit));
     body.friction ??= accumulate(body);
     apply(body.friction, point, scale(force, -1));
-    if (other) other.delta += dot(force, other.forward) / other.spec.mass;
+    if (other) {
+      other.friction ??= accumulate(other);
+      apply(other.friction, other.point, force);
+    }
   }
 
   function wall(body, points) {
@@ -66,11 +69,10 @@ const VehicleCollision = (() => {
     const change = accumulate(body);
     const moveFactor = dot(body.move, body.move) > 0.1 ? 1 : 1.2;
     const rub = !body.friction && (moving(body) || body.up[2] <= 0.3);
-    const grip = rub ? spec.bodyFriction / points.length : 0;
     let count = 0,
       peak = 0;
     let direction;
-    for (const { point, normal } of points) {
+    for (const { point, normal, materialA, materialB } of points) {
       const speed = speedAt(body, point);
       const closing = -dot(speed, normal);
       if (closing <= 0) continue;
@@ -79,6 +81,7 @@ const VehicleCollision = (() => {
       const force = scale(normal, impulse);
       change.move = add(change.move, scale(force, moveFactor / spec.mass));
       turn(change, point, scale(force, 0.8));
+      const grip = rub ? body.surfaces.limit(materialA, materialB) / points.length : 0;
       const limit = dot(normal, body.up) < 0.707 ? (150 * impulse * grip) / spec.mass : grip;
       friction(body, point, normal, speed, limit);
       count++;
@@ -99,25 +102,28 @@ const VehicleCollision = (() => {
     return { closing: peak * frequency, normal: direction };
   }
 
-  // The other vehicle exchanges linear and angular impulse at the same world point.
-  // Its lane controller retains the longitudinal velocity between simulation steps.
+  function vehicleImpulse(body, point, normal, magnitude, retry) {
+    const force = scale(normal, magnitude);
+    if (normal[2] < 0.7) force[2] *= 0.3;
+    const arm = body.npc ? point : scale(point, 0.8);
+    apply(body, arm, force);
+    if (retry) {
+      body.friction ??= accumulate(body);
+      apply(body.friction, arm, scale(force, -0.3));
+    }
+  }
+
+  // Both bodies keep their 3D velocity, angular momentum and pending friction.
+  // A contact can wake a vehicle that was still following a distant route.
   function traffic(body, points, origin, obstacle) {
-    const { vehicle, frame } = obstacle;
+    const { vehicle, origin: otherOrigin } = obstacle;
+    VehiclePhysics.activateTraffic(vehicle, body.surfaces);
+    const other = VehicleBody.read(vehicle);
     const { spec } = body;
-    const otherSpec =
-      vehicle.id === 4 ? { ...spec, mass: 250, turnMass: (250 * spec.turnMass) / spec.mass } : spec;
-    const otherOrigin = [vehicle.x, vehicle.z, (vehicle.h || 0) + otherSpec.originHeight];
-    const other = {
-      spec: otherSpec,
-      forward: frame.forward,
-      center: VehicleBody.center(otherSpec, frame),
-      move: scale(frame.forward, vehicle.v / frequency),
-      spin: [0, 0, 0],
-      delta: 0,
-    };
+    const restitution = (spec.restitution + other.spec.restitution) / 2;
     let peak = 0,
       direction;
-    for (const { point, normal } of points) {
+    for (const { point, normal, materialA, materialB } of points) {
       const secondPoint = add(point, sub(origin, otherOrigin));
       const speed = speedAt(body, point);
       const closing = dot(sub(speedAt(other, secondPoint), speed), normal);
@@ -125,20 +131,12 @@ const VehicleCollision = (() => {
       const mass = effectiveMass(spec, sub(point, body.center), normal);
       other.point = secondPoint;
       other.arm = sub(secondPoint, other.center);
-      const second = effectiveMass(otherSpec, other.arm, normal);
-      const impulse = ((1 + spec.restitution) * closing) / (1 / mass + 1 / second);
-      const a = scale(normal, impulse);
-      const b = scale(normal, -impulse);
-      if (normal[2] < 0.7) a[2] *= 0.3;
-      if (-normal[2] < 0.7) b[2] *= 0.3;
-      apply(body, scale(point, 0.8), a);
-      apply(other, secondPoint, b);
-      if (body.retry) {
-        body.friction ??= accumulate(body);
-        apply(body.friction, scale(point, 0.8), scale(a, -0.3));
-        other.delta -= (0.3 * dot(b, frame.forward)) / otherSpec.mass;
-      }
-      const limit = (spec.bodyFriction / points.length) * (moving(body) ? impulse : 1);
+      const second = effectiveMass(other.spec, other.arm, normal);
+      const impulse = ((1 + restitution) * closing) / (1 / mass + 1 / second);
+      vehicleImpulse(body, point, normal, impulse, body.retry);
+      vehicleImpulse(other, secondPoint, scale(normal, -1), impulse, body.retry);
+      const limit =
+        (body.surfaces.limit(materialA, materialB) / points.length) * (moving(body) ? impulse : 1);
       friction(body, point, normal, speedAt(body, point), limit, other);
       if (closing > peak) {
         peak = closing;
@@ -146,7 +144,14 @@ const VehicleCollision = (() => {
       }
     }
     if (!peak) return;
-    vehicle.v = max(0, (dot(other.move, frame.forward) + other.delta) * frequency);
+    vehicle.friction = other.friction;
+    VehicleBody.write(vehicle, other);
+    if (vehicle.npc) {
+      vehicle.contactAge = 0;
+      // Only the route planner needs nonnegative forward progress.
+      const speed = add(other.move, other.friction?.move ?? [0, 0, 0]);
+      vehicle.v = max(0, dot(speed, other.forward) * frequency);
+    }
     return { closing: peak * frequency, normal: direction };
   }
 
@@ -172,7 +177,7 @@ const VehicleCollision = (() => {
     const spheres = VehicleHull.transform(car.hull, frame);
     const groups = [];
     for (const obstacle of obstacles) {
-      const points = VehicleHull.contacts(spheres, origin, obstacle);
+      const points = VehicleHull.contacts(spheres, origin, obstacle, car.hull, frame);
       if (points.length) groups.push({ points, obstacle });
     }
     // Suspension lines support an upright car. The body can also bottom out,
@@ -193,13 +198,44 @@ const VehicleCollision = (() => {
       const result = mobile ? traffic(atContact, points, origin, obstacle) : wall(atContact, points);
       if (!result) continue;
       hit = true;
+      if (body.npc) body.contacted = true;
       const { closing, normal } = result;
-      if (closing > (mobile ? 1.3 : 2.5)) dent(closing, normal[0], normal[1]);
+      if (body.npc && (!mobile || mobile.npc)) continue;
+      const sign = body.npc ? -1 : 1;
+      if (closing > (mobile ? 1.3 : 2.5)) dent(closing, sign * normal[0], sign * normal[1]);
     }
     body.move = atContact.move;
     body.spin = atContact.spin;
     body.friction = atContact.friction;
     return hit;
+  }
+
+  // A larger COL loaded mid-drive can put a probe inside another body. If
+  // opposing face normals cancel both ordinary shifts, find the shortest
+  // horizontal separation along either chassis and validate it against the scene.
+  function separate(car, pose, obstacles, roadAt) {
+    const sample = contacts(car, pose, obstacles, roadAt);
+    const other = sample.groups.find((group) => group.obstacle?.vehicle)?.obstacle;
+    if (!other) return pose;
+    const { frame, origin } = sample;
+    const spheres = VehicleHull.transform(car.hull, frame);
+    const delta = sub(other.origin, origin);
+    let best = Infinity;
+    let offset;
+    for (const axis of [frame.right, frame.forward, other.frame.right, other.frame.forward]) {
+      let direction = unit([axis[0], axis[1], 0]);
+      if (dot(direction, delta) < 0) direction = scale(direction, -1);
+      const front = max(...spheres.map((s) => dot(s.center, direction) + s.radius));
+      const back = min(...other.spheres.map((s) => dot(s.center, direction) - s.radius));
+      const depth = front - back - dot(delta, direction);
+      if (depth > 0 && depth < best) {
+        best = depth;
+        offset = scale(direction, depth + 0.001);
+      }
+    }
+    if (!offset) return pose;
+    const free = { ...pose, x: pose.x - offset[0], z: pose.z - offset[1] };
+    return contacts(car, free, obstacles, roadAt).groups.length ? pose : free;
   }
 
   // A collision invalidates the trial transform, but keeps its impulse. Retry
@@ -224,8 +260,8 @@ const VehicleCollision = (() => {
           continue;
         }
         hit = resolve(body, sample, dent, pass > 0);
-        // A lane vehicle has yet to advance this frame. Keep the last clear
-        // transform if it is already pulling away, instead of climbing its boot.
+        // The second body can still be waiting for its own step. Stop at
+        // the last clear pose if the pair has already separated in velocity.
         if (
           (!hit || pass === collisionPasses - 1) &&
           sample.groups.some((group) => group.obstacle?.vehicle)
@@ -258,14 +294,16 @@ const VehicleCollision = (() => {
       resolve(body, shifted, dent, true);
     }
     body.move = scale(body.move, damping);
-    return predict(ticks);
+    const pose = predict(ticks);
+    return obstacles.some((o) => o.vehicle) ? separate(car, pose, obstacles, roadAt) : pose;
   }
 
   function overlaps(car, vehicle) {
     if (!VehicleHull.nearby(car, vehicle)) return false;
     const obstacle = VehicleHull.traffic(vehicle);
-    const spheres = VehicleHull.transform(car.hull, VehicleBody.axes(car));
-    return VehicleHull.contacts(spheres, VehicleHull.origin(car, car), obstacle).length > 0;
+    const frame = VehicleBody.axes(car);
+    const spheres = VehicleHull.transform(car.hull, frame);
+    return VehicleHull.contacts(spheres, VehicleHull.origin(car, car), obstacle, car.hull, frame).length > 0;
   }
 
   function touchTraffic(car, vehicle, dent) {

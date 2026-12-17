@@ -1,8 +1,8 @@
 'use strict';
 
 const Roads = (() => {
-  const { mod, clamp, sq, smooth } = GameMath;
-  const { floor, sin, cos, PI, abs } = Math;
+  const { mod, clamp, sq, smooth, unit } = GameMath;
+  const { floor, sin, cos, PI, abs, round, min, max } = Math;
   const camber = [15, -21, 0, 11, 0, 0, -14, 22, 0, 0, 0, 15, 0, -22, 14, 0, 0];
   function bend(z) {
     return camber[mod(floor(z / 128), 17)];
@@ -59,6 +59,7 @@ const Roads = (() => {
           hl: Math.hypot(dx, 4) / 2,
           h: arch(t + 2),
           bottom: -0.76,
+          material: 'GIRDER',
         };
         rails.push({ ...slab, x: x + dx / 2 + lane * 7.35, top: 0.81 });
         if (fork(t) >= 7.34) rails.push({ ...slab, x: x + dx / 2 - lane * 7.34, top: 0.68 });
@@ -79,7 +80,100 @@ const Roads = (() => {
   function slope(z) {
     return Math.atan((warp(z + 0.1) - warp(z - 0.1)) * 5);
   }
+
+  const wetness = [1, 0, 0.75, 0, 0, 0, 0, 0];
+  const level = [0, 0, 1];
+  function curbHeight(x, z) {
+    const u = x - warp(z);
+    const dx = abs(delta(u)) - avenue(round(u / 128));
+    const dz = abs(delta(z)) - avenue(round(z / 128));
+    return smooth((min(dx, dz) - 6.61) / 1.94);
+  }
+
+  // Match the markings and paved areas in the road shader in world space.
+  function painted(across, along, extra, crossing) {
+    if (crossing >= 8.1 && crossing <= 10.18 && mod(across * 1.15, 1) >= 0.44 && across <= 6.88 + extra)
+      return true;
+    if (crossing < 11.5) return false;
+    if (abs(across - 0.114) < 0.055 || abs(across - 6.99 - extra) < 0.061) return true;
+    if (mod(along, 6.2) < 3.54) return false;
+    const spacing = extra === 6 ? 3.34 : extra === 3 ? 3.43 : 3.72;
+    return across > 1 && abs(across - spacing * round(across / spacing)) < 0.047;
+  }
+
+  function sample(x, z, viaduct, practice) {
+    const u = x - warp(z);
+    const region = practice ? practice.region : districtNo(round(u / span), round(z / span));
+    const rain = wetness[region];
+    const winter = region === 4;
+    let material = winter ? 'SNOW' : 'TARMAC';
+    if (practice) return { height: 0, normal: level, curb: 0, material, rain };
+    if (viaduct != null) {
+      const angle = incline(z);
+      return { height: arch(localZ(z)), normal: [0, -sin(angle), cos(angle)], curb: 0, material, rain };
+    }
+    const dx = abs(delta(u)),
+      dz = abs(delta(z));
+    const ex = avenue(round(u / 128)),
+      ez = avenue(round(z / 128));
+    const edge = min(dx - ex, dz - ez);
+    const curb = smooth((edge - 6.61) / 1.94);
+    if (!winter) {
+      const longitudinal = dx - ex < dz - ez;
+      if (edge >= 7.39 || region === 1) material = 'PAVEMENT';
+      else if (
+        painted(longitudinal ? dx : dz, longitudinal ? z : u, longitudinal ? ex : ez, max(dx - ex, dz - ez))
+      )
+        material = 'PAINTED_GROUND';
+    }
+    const rise = winter ? 0.259 : 0.151;
+    let normal = level;
+    if (curb > 0 && curb < 1) {
+      const sx = rise * (curbHeight(x + 0.01, z) - curbHeight(x - 0.01, z));
+      const sz = rise * (curbHeight(x, z + 0.01) - curbHeight(x, z - 0.01));
+      normal = unit([-sx, -sz, 0.02]);
+    }
+    return { height: rise * curb, normal, curb, material, rain };
+  }
+
+  function obstacles(car, travel, near, practice) {
+    if (car.viaduct != null) return bridgeRails(car.viaduct, car.z, travel);
+    const result = [];
+    for (const tile of near) {
+      if (!practice && (abs(tile.Z - car.z) > 79 || abs(tile.X + warp(car.z) - car.x) > 91)) continue;
+      for (const fixture of tile.fixtures) {
+        if (VehicleHull.nearby(car, fixture, travel)) result.push(fixture);
+      }
+    }
+    return result;
+  }
+
+  function place(car, x, z, practice) {
+    if (!practice) {
+      const t = localZ(z);
+      const old = localZ(car.z);
+      if (car.viaduct == null && ((old <= 68 && t > 68) || (old >= 700 && t < 700))) {
+        const base = bridgeAxis(x, z);
+        if (base !== null && abs(x - warp(z) - base) < 7.53) car.viaduct = base;
+      }
+      if (t <= 68 || t >= 700) car.viaduct = null;
+      const deck = car.viaduct != null;
+      car.branch = deck && fork(t) ? Math.sign(x - warp(z) - car.viaduct) : 0;
+      car.deckSlope = deck ? incline(z) : 0;
+      const { height, curb } = sample(x, z, car.viaduct);
+      // Move the ground reference without moving the suspended chassis.
+      car.spring += car.elevation - height;
+      car.elevation = height;
+      car.curbLevel = curb;
+    }
+    car.x = x;
+    car.z = z;
+  }
   return {
+    wetness,
+    sample,
+    obstacles,
+    place,
     world,
     offset,
     dimRoad,

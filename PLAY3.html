@@ -181,6 +181,10 @@
           <input type="file" id="files" accept="audio/*" multiple />
         </label>
         <small id="fileinfo">Локальные треки остаются до закрытия вкладки.</small>
+        <button id="loadPhysics">Загрузить сетку и покрытия</button>
+        <input id="physicsFiles" type="file" accept=".col,.dff,.dat" multiple hidden />
+        <small id="physicsStatus" aria-live="polite">Локально до закрытия вкладки · taxi.dff, COL2/3, surface.dat, surfinfo.dat</small>
+        <button id="resetPhysics" hidden>Вернуть встроенную сетку и покрытия</button>
         <button id="full">Во весь экран</button>
 
         <div class="controls">
@@ -465,9 +469,13 @@
     <script src="src/core/math.js"></script>
     <script src="src/world/profiles.js"></script>
     <script src="src/physics/body.js"></script>
+    <script src="src/physics/surfaces.js"></script>
     <script src="src/physics/transmission.js"></script>
     <script src="src/physics/suspension.js"></script>
+    <script src="src/core/coachwork.js"></script>
+    <script src="src/physics/contact-mesh.js"></script>
     <script src="src/physics/hull.js"></script>
+    <script src="src/physics/col-reader.js"></script>
     <script src="src/physics/vehicle.js"></script>
     <script src="src/physics/drift.js"></script>
     <script src="src/core/state.js"></script>
@@ -496,6 +504,7 @@
     <script src="src/ui/photo.js"></script>
     <script src="src/game/taxi.js"></script>
     <script src="src/game/races.js"></script>
+    <script src="src/game/traffic-driver.js"></script>
     <script src="src/game/traffic.js"></script>
     <script src="src/game/rewards.js"></script>
     <script src="src/audio/samples.js"></script>
@@ -503,6 +512,7 @@
     <script src="src/audio/audio.js"></script>
     <script src="src/game/session.js"></script>
     <script src="src/ui/controls.js"></script>
+    <script src="src/ui/physics-files.js"></script>
     <script src="src/ui/director.js"></script>
     <script src="src/game/driving.js"></script>
     <script src="src/main.js"></script>

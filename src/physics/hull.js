@@ -24,34 +24,54 @@ const VehicleHull = (() => {
     return spheres;
   }
 
-  function taxi(spec) {
+  function create(spec, model = 'taxi') {
+    const fitted = model === 'taxi';
+    const small = model === 'rickshaw';
+    const halfWidth = spec.halfTrack + spec.tireHalfWidth;
     const spheres = shell(
-      spec.halfTrack + spec.tireHalfWidth,
+      halfWidth,
       spec.length / 2,
-      spec.wheelRadius,
+      small ? 0.29 : 0.35,
       spec.frontBumperZ,
       spec.rearBumperZ,
     );
-    // The cabin follows the two seat rows. Mirrors and the roof sign are trim.
-    for (const [x, z] of [spec.driverSeat, spec.rearSeat]) {
-      const radius = spec.wheelRadius;
-      const up = spec.height - spec.originHeight - radius - 0.24;
-      for (const sign of [-1, 1]) spheres.push({ x: sign * x, z, up, radius });
+    const mesh = small ? [] : ContactMesh.coachwork(spec, fitted);
+    if (!small) {
+      const fit = fitted ? taxiMeshFit(spec).position : (x, y, z) => [x, y, z];
+      for (const [station, width, , height] of Coachwork.cap) {
+        const [edge, roof, z] = fit(width, height, station);
+        const radius = 0.32;
+        for (const x of [0, edge - radius, radius - edge]) {
+          spheres.push({ x, z, up: roof - spec.originHeight - radius, radius });
+        }
+      }
+    } else {
+      for (const z of [-0.71, 0.2]) {
+        for (const x of [-0.42, 0.42]) spheres.push({ x, z, up: 1.26 - spec.originHeight, radius: 0.34 });
+      }
     }
-    return spheres;
+    const boundRadius = Math.hypot(spec.width, spec.length, spec.height) / 2;
+    return { spheres, mesh, boundRadius };
   }
 
-  const sedan = shell(1.094, 2.82, 0.35, 0.321, 0.383);
-  const rickshaw = shell(0.78, 1.25, 0.29, 0.42, 0.42);
-
-  function transform(spheres, frame) {
-    return spheres.map(({ x, z, up, radius }) => ({ center: offset(frame, x, z, up), radius }));
+  function transform(hull, frame) {
+    return hull.spheres.map(({ x, z, up, radius, material = 'CAR' }) => ({
+      center: offset(frame, x, z, up),
+      radius,
+      material,
+    }));
   }
 
   function traffic(vehicle) {
-    const frame = VehicleBody.axes({ yaw: vehicle.r, lean: 0, pitchCar: vehicle.pitch || 0 });
-    const spheres = transform(vehicle.id === 4 ? rickshaw : sedan, frame);
-    return { vehicle, frame, spheres };
+    const active = !!vehicle.handling;
+    const { hull, handling } = active ? vehicle : VehiclePhysics.trafficModel(vehicle.id);
+    const frame = VehicleBody.axes(
+      active ? vehicle : { yaw: vehicle.r, lean: 0, pitchCar: vehicle.pitch || 0 },
+    );
+    const position = active
+      ? origin(vehicle, vehicle)
+      : [vehicle.x, vehicle.z, (vehicle.h || 0) + handling.originHeight];
+    return { vehicle, frame, origin: position, hull, spheres: transform(hull, frame) };
   }
 
   function sphereContact(center, radius, obstacle) {
@@ -66,7 +86,7 @@ const VehicleHull = (() => {
       const distance = sqrt(squared);
       const normal = distance ? [dx / distance, dz / distance, dy / distance] : [0, -1, 0];
       closest = distance - other.radius;
-      point = { normal, depth: radius - closest, distance: max(0, closest) };
+      point = { normal, depth: radius - closest, distance: max(0, closest), materialB: other.material };
     }
     return point;
   }
@@ -98,30 +118,57 @@ const VehicleHull = (() => {
     return { normal, depth: radius + inset, distance: radius };
   }
 
-  function contacts(spheres, origin, obstacle) {
-    const target = obstacle.vehicle || obstacle;
-    const delta = [origin[0] - target.x, origin[1] - target.z, origin[2] - (target.h || 0)];
+  function contacts(spheres, origin, obstacle, hull, frame) {
+    const target = obstacle.origin ?? [obstacle.x, obstacle.z, obstacle.h || 0];
+    const delta = sub(origin, target);
     const points = [];
-    for (const { center, radius } of spheres) {
+    for (const { center, radius, material } of spheres) {
       const relative = VehicleBody.add(center, delta);
-      const hit = obstacle.vehicle
-        ? sphereContact(relative, radius, obstacle)
-        : boxContact(relative, radius, obstacle);
+      let hit;
+      if (obstacle.vehicle) {
+        hit = sphereContact(relative, radius, obstacle);
+        const face = ContactMesh.contact(relative, radius, obstacle.hull, obstacle.frame);
+        if (face && (!hit || face.distance < hit.distance)) hit = face;
+      } else {
+        hit = boxContact(relative, radius, obstacle);
+      }
       if (!hit) continue;
+      hit.materialA = material;
+      hit.materialB ??= obstacle.material;
       hit.point = sub(center, scale(hit.normal, hit.distance));
       points.push(hit);
+    }
+    // ProcessColModels also queries B's spheres against A's faces. The point
+    // stays relative to A's origin and the impulse normal must be reversed.
+    if (obstacle.vehicle && hull?.mesh.length) {
+      for (const { center, radius, material } of obstacle.spheres) {
+        const relative = sub(center, delta);
+        const hit = ContactMesh.contact(relative, radius, hull, frame);
+        if (!hit) continue;
+        hit.point = sub(relative, scale(hit.normal, hit.distance));
+        hit.normal = scale(hit.normal, -1);
+        hit.materialA = hit.materialB;
+        hit.materialB = material;
+        points.push(hit);
+      }
     }
     return points;
   }
 
   function ground(spheres, origin, roadAt) {
     const points = [];
-    for (const { center, radius } of spheres) {
+    for (const { center, radius, material } of spheres) {
       const sample = roadAt(origin[0] + center[0], origin[1] + center[1]);
       const { normal } = sample;
       const distance = (origin[2] + center[2] - sample.height) * normal[2];
       if (distance < radius) {
-        points.push({ normal, depth: radius - distance, point: sub(center, scale(normal, distance)) });
+        points.push({
+          normal,
+          depth: radius - distance,
+          point: sub(center, scale(normal, distance)),
+          materialA: material,
+          materialB: sample.material,
+        });
       }
     }
     return points;
@@ -132,7 +179,10 @@ const VehicleHull = (() => {
     const reach = car.boundRadius + travel;
     const dx = car.x - target.x,
       dz = car.z - target.z;
-    if (!target.hw) return abs(dx) < reach + 3.2 && abs(dz) < reach + 3.2;
+    if (!target.hw) {
+      const total = reach + (target.boundRadius ?? 3.2);
+      return dx * dx + dz * dz < total * total;
+    }
     const bound = reach + target.hw + target.hl;
     if (abs(dx) > bound || abs(dz) > bound) return false;
     const c = cos(target.r),
@@ -144,5 +194,5 @@ const VehicleHull = (() => {
     return [pose.x, pose.z, car.elevation + pose.spring + car.handling.originHeight];
   }
 
-  return { taxi, transform, traffic, contacts, ground, nearby, origin };
+  return { create, transform, traffic, contacts, ground, nearby, origin };
 })();

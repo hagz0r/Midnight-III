@@ -10,9 +10,13 @@ const context = vm.createContext({});
 for (const script of [
   'core/math',
   'physics/body',
+  'physics/surfaces',
   'physics/transmission',
   'physics/suspension',
+  'core/coachwork',
+  'physics/contact-mesh',
   'physics/hull',
+  'physics/col-reader',
   'physics/vehicle',
   'physics/collision',
   'physics/drift',

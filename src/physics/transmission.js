@@ -25,7 +25,7 @@ const Transmission = (() => {
       const end = lerp(offset, limit, gear / count);
       const up = gear === count ? limit : lerp(start, end, changeUpRatio);
       const lowGear = count > 1 ? (count - gear) / (count - 1) : 0;
-      ratios.push({ down, up, gain: 1 + 3 * lowGear ** 2 });
+      ratios.push({ down, up, gain: 1 + spec.gearBoost * lowGear ** 2 });
       down = lerp(start, end, 0.42);
       start = end;
     }

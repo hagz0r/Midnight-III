@@ -29,13 +29,13 @@ function startGame(canvas) {
   const fares = createFares(state, audio);
   const rewards = createRewards(state, audio);
   const races = createRaces(state, audio, fares, rewards);
-  const { traffic } = createTraffic(state, audio, races, rewards);
 
   const programs = createPrograms(gl);
   uploadTextures(gl);
   const geometry = createGeometry(gl);
   const models = createModels(state, geometry);
   const city = createCity(createDistrictBuilder(geometry));
+  const traffic = createTraffic(state, audio, races, rewards, city);
   const driving = createDriving(state, audio, rewards, city);
   const scene = { ...state, taxi: driving.view };
   const rig = createCameraRig(scene);
@@ -51,6 +51,7 @@ function startGame(canvas) {
   const { dashboard } = createDashboard(state, fares, races, mirrorImage);
   const { chart } = createAtlas(state, fares, races, lifecycle.togglePause);
   bindControls(state, canvas, lifecycle, audio, fares, races, photoMode, chart, climate);
+  bindPhysicsFiles(state);
   bindDirector(state, audio, () => {
     climate(0, true);
     rig.update(0);
@@ -63,12 +64,12 @@ function startGame(canvas) {
   function simulate(dt) {
     session.time += dt;
     city.update(taxi.x, taxi.z, session.practice);
+    const alpha = driving.update(dt, traffic.advance, session.running);
     if (session.running) {
-      driving.update(dt);
       races.sprint(dt);
       fares.jobs(dt);
     }
-    traffic(dt);
+    traffic.render(alpha);
     if (session.running) rewards.momentum(dt);
   }
 

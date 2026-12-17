@@ -37,7 +37,7 @@ function createDistrictBuilder(geometry) {
       buf.push(x, i > 1 ? h : 0, z, w, 0, 0, 1, 1, 1, (i == 0 || i == 3 ? -0.5 : 0.5) * w, i > 1 ? 0 : 1, 7);
   }
   function lamp(x, z, a) {
-    fixtures.push({ x, z, r: 0, hw: 0.16, hl: 0.16 });
+    fixtures.push({ x, z, r: 0, hw: 0.16, hl: 0.16, material: 'LAMP_POST' });
     shadow(x, z, 0.92, 0.92);
     let u = sin(a),
       v = cos(a);

@@ -71,7 +71,7 @@ function createClimate({ taxi, weather, art, session, bonus }) {
       bonus.glare = 0.75;
     }
     // The preview and artistic controls must never change braking distances.
-    weather.wetRoad = [1, 0, 0.75, 0, 0, 0, 0, 0][weather.region];
+    weather.wetRoad = Roads.wetness[weather.region];
     weather.icyRoad = Number(weather.region === 4);
   }
   return { climate };

@@ -38,6 +38,10 @@ const VehicleBody = (() => {
     return add(scale(frame.forward, spec.centerForward), scale(frame.up, spec.centerUp));
   }
 
+  function forwardSpeed(car) {
+    return car.speed * cos(car.heading - car.yaw) * cos(car.pitchCar) + car.heaveV * sin(car.pitchCar);
+  }
+
   function read(car) {
     const frame = axes(car);
     const speed = car.speed / frequency;
@@ -46,6 +50,8 @@ const VehicleBody = (() => {
     return {
       ...frame,
       spec: car.handling,
+      npc: car.npc,
+      surfaces: car.surfaces,
       center: center(car.handling, frame),
       friction: car.friction,
       move: [speed * sin(car.heading), speed * cos(car.heading), car.heaveV / frequency],
@@ -146,6 +152,7 @@ const VehicleBody = (() => {
     offset,
     attachment,
     center,
+    forwardSpeed,
     read,
     write,
     speedAt,

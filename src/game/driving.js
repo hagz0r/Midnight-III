@@ -6,10 +6,10 @@ function createDriving(
   rewards,
   cityTiles,
 ) {
-  const { abs, exp, max, min, cos, sin } = Math;
-  const { lerp, smooth, unit } = GameMath;
+  const { exp, max, min } = Math;
+  const { lerp } = GameMath;
   const { playFX } = audio;
-  const { delta, warp, avenue, bridgeAxis, bridgeRails, localZ, fork, arch, incline } = Roads;
+  const { arch, incline, localZ } = Roads;
   const { dent } = rewards;
   const { near } = cityTiles;
   const step = VehiclePhysics.stepSeconds;
@@ -66,27 +66,8 @@ function createDriving(
     return active;
   }
 
-  function curbHeight(x, z) {
-    const u = x - warp(z);
-    const dx = abs(delta(u)) - avenue(Math.round(u / 128));
-    const dz = abs(delta(z)) - avenue(Math.round(z / 128));
-    return smooth((min(dx, dz) - 6.61) / 1.94);
-  }
-
-  const asphalt = { height: 0, normal: [0, 0, 1], curb: 0 };
   function roadAt(x, z) {
-    if (session.practice) return asphalt;
-    if (taxi.viaduct !== null) {
-      const angle = incline(z);
-      return { height: arch(localZ(z)), normal: [0, -sin(angle), cos(angle)], curb: 0 };
-    }
-    const curb = curbHeight(x, z);
-    if (!curb) return asphalt;
-    const height = 0.151 + 0.108 * weather.icyRoad;
-    if (curb === 1) return { height, normal: asphalt.normal, curb };
-    const dx = height * (curbHeight(x + 0.01, z) - curbHeight(x - 0.01, z));
-    const dz = height * (curbHeight(x, z + 0.01) - curbHeight(x, z - 0.01));
-    return { height: height * curb, normal: unit([-dx, -dz, 0.02]), curb };
+    return Roads.sample(x, z, taxi.viaduct, session.practice);
   }
 
   function drive(dt) {
@@ -126,22 +107,16 @@ function createDriving(
     );
     shifted = previousGear > 0 && taxi.gear > previousGear;
     if (shifted) playFX('door', 0.115, 1.72, 0, 0.127, 0, 970);
-    moveCar(next.x, next.z);
+    const wasRaised = taxi.curbLevel > 0.48;
+    Roads.place(taxi, next.x, next.z, session.practice);
+    if (wasRaised !== (taxi.curbLevel > 0.48) && session.time - taxi.curbTimer > 0.37) {
+      taxi.curbTimer = session.time;
+      playFX('door', 0.113, 0.69, 0, 0.19);
+    }
   }
   function collide(car, body, ticks) {
     const travel = Math.hypot(...body.move) * ticks;
-    const obstacles = [];
-    if (car.viaduct !== null) {
-      obstacles.push(...bridgeRails(car.viaduct, car.z, travel));
-    } else {
-      for (const tile of near) {
-        if (!session.practice && (abs(tile.Z - car.z) > 79 || abs(tile.X + warp(car.z) - car.x) > 91))
-          continue;
-        for (const fixture of tile.fixtures) {
-          if (VehicleHull.nearby(car, fixture, travel)) obstacles.push(fixture);
-        }
-      }
-    }
+    const obstacles = Roads.obstacles(car, travel, near, session.practice);
     if (session.trafficOn && !session.practice) {
       for (const other of trafficState.yieldingCars.values()) {
         if (VehicleHull.nearby(car, other, travel)) obstacles.push(VehicleHull.traffic(other));
@@ -150,59 +125,20 @@ function createDriving(
     return VehicleCollision.move(car, body, ticks, obstacles, roadAt, dent);
   }
 
-  function moveCar(nx, nz) {
-    if (session.practice) {
-      taxi.x = nx;
-      taxi.z = nz;
-      return;
-    }
-    let base = bridgeAxis(nx, nz),
-      t = localZ(nz),
-      old = localZ(taxi.z);
-    if (
-      taxi.viaduct === null &&
-      base !== null &&
-      abs(nx - warp(nz) - base) < 7.53 &&
-      ((old <= 68 && t > 68) || (old >= 700 && t < 700))
-    )
-      taxi.viaduct = base;
-    if (taxi.viaduct !== null && (t <= 68 || t >= 700)) {
-      taxi.viaduct = null;
-      taxi.branch = 0;
-    }
-    if (taxi.viaduct !== null) {
-      const lateral = nx - warp(nz) - taxi.viaduct;
-      taxi.branch = fork(t) ? Math.sign(lateral) : 0;
-      const height = arch(t);
-      taxi.spring += taxi.elevation - height;
-      taxi.elevation = height;
-      taxi.deckSlope = incline(nz);
-    } else {
-      taxi.deckSlope = 0;
-      const rise = curbHeight(nx, nz);
-      if (rise > 0.48 !== taxi.curbLevel > 0.48 && session.time - taxi.curbTimer > 0.37) {
-        taxi.curbTimer = session.time;
-        playFX('door', 0.113, 0.69, 0, 0.19);
-      }
-      taxi.curbLevel = rise;
-      const height = (0.151 + 0.108 * weather.icyRoad) * rise;
-      // Changing the ground reference must not teleport the suspended body.
-      taxi.spring += taxi.elevation - height;
-      taxi.elevation = height;
-    }
-    taxi.x = nx;
-    taxi.z = nz;
-  }
-  function update(dt) {
+  function update(dt, advanceTraffic, drivePlayer = true) {
     remainder += dt;
     const steps = Math.floor(remainder / step + 1e-9);
-    if (!steps) return;
     remainder -= steps * step;
-    for (let i = 1; i < steps; i++) drive(step);
-    for (const key of pose) previous[key] = taxi[key];
-    for (const [i, wheel] of taxi.wheels.entries()) wheelRotation[i] = wheel.rotation;
-    hasPrevious = true;
-    drive(step);
+    for (let i = 0; i < steps; i++) {
+      if (i === steps - 1) {
+        for (const key of pose) previous[key] = taxi[key];
+        for (const [j, wheel] of taxi.wheels.entries()) wheelRotation[j] = wheel.rotation;
+        hasPrevious = true;
+      }
+      if (drivePlayer) drive(step);
+      advanceTraffic?.(step);
+    }
+    return max(0, remainder / step);
   }
 
   // Only the renderer and camera see the interpolated transform. Never feed an

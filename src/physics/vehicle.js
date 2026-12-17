@@ -17,6 +17,8 @@ const VehiclePhysics = (() => {
     centerUp: -0.25,
     drag: 2.2 / 2000,
     gears: 5,
+    frontDrive: true,
+    gearBoost: 3,
     maxKmh: 180,
     engineAcceleration: 7.6,
     inertia: 10,
@@ -47,12 +49,7 @@ const VehiclePhysics = (() => {
     rearBumperZ: -0.32,
     driverSeat: Object.freeze([-0.52, 0.06, -0.14]),
     rearSeat: Object.freeze([0.52, -1.03, -0.11]),
-    // Surface groups used by the Midnight III map.
-    bodyFriction: 2,
-    tarmac: 4.5,
-    winter: 2.8,
     offRoadAbility2: true, // TAXI handling flag 0x200000
-    wetGrip: -0.12,
   });
 
   function stop(car) {
@@ -79,15 +76,130 @@ const VehiclePhysics = (() => {
     car.brake = car.nitroCooldown = 0;
   }
 
-  function createVehicle(tuning) {
+  function model(tuning, type) {
     const handling = { ...taxi, ...tuning };
     Object.assign(handling, Suspension.configure(handling), Transmission.configure(handling));
+    const hull = VehicleHull.create(handling, type);
+    return { handling, hull, boundRadius: hull.boundRadius };
+  }
+
+  // The fleet has one sedan mesh. Match its wheel locations while using
+  // separate PC handling entries for each civilian variant (MTA indices).
+  const sedan = {
+    width: 2.188,
+    length: 5.64,
+    height: 1.72,
+    frontAxle: 1.716,
+    rearAxle: -1.72,
+    halfTrack: 0.972,
+    tireHalfWidth: 0.122,
+    wheelRadius: 0.406,
+    frontBumperZ: -0.34,
+    rearBumperZ: -0.34,
+  };
+  const civilian = {
+    ...sedan,
+    maxKmh: 160,
+    brakeForce: 5.4,
+    steeringLock: Math.PI / 6,
+    traction: 0.7,
+    tractionLoss: 0.8,
+    offRoadAbility2: false,
+    centerUp: 0,
+    drag: 2 / 2000,
+    springForce: 1,
+    damping: 0.09,
+  };
+  const fleet = [
+    model(sedan, 'sedan'), // TAXI 19
+    model(
+      {
+        // VINCENT 100
+        ...civilian,
+        mass: 1800,
+        turnMass: 3000,
+        gears: 4,
+        gearBoost: 4,
+        engineAcceleration: 7.2,
+        inertia: 20,
+        tractionBias: 0.5,
+        upperLimit: 0.32,
+        lowerLimit: -0.16,
+        springBias: 0.56,
+      },
+      'sedan',
+    ),
+    model(
+      {
+        // PRIMO 107
+        ...civilian,
+        mass: 1600,
+        turnMass: 3300,
+        centerForward: 0,
+        drag: 2.2 / 2000,
+        frontDrive: false,
+        gears: 4,
+        engineAcceleration: 7.2,
+        inertia: 7,
+        tractionBias: 0.54,
+        springForce: 1.1,
+        damping: 0.14,
+        upperLimit: 0.32,
+        lowerLimit: -0.14,
+        springBias: 0.5,
+      },
+      'sedan',
+    ),
+    model(
+      {
+        // SUNRISE 109
+        ...civilian,
+        mass: 1600,
+        turnMass: 3550,
+        gearBoost: 5,
+        engineAcceleration: 6.8,
+        inertia: 5,
+        tractionBias: 0.52,
+        upperLimit: 0.3,
+        lowerLimit: -0.12,
+        springBias: 0.55,
+      },
+      'sedan',
+    ),
+  ];
+  const rickshaw = model(
+    {
+      width: 1.56,
+      length: 2.5,
+      height: 1.8,
+      frontAxle: 0.82,
+      rearAxle: -0.82,
+      halfTrack: 0.67,
+      tireHalfWidth: 0.11,
+      wheelRadius: 0.29,
+      frontBumperZ: -0.25,
+      rearBumperZ: -0.25,
+      mass: 250,
+      turnMass: (250 * taxi.turnMass) / taxi.mass,
+      centerForward: 0.1,
+    },
+    'rickshaw',
+  );
+
+  function trafficModel(id) {
+    return id === 4 ? rickshaw : (fleet[id] ?? fleet[0]);
+  }
+
+  function createVehicle(tuning) {
+    return createBody(model(tuning, 'taxi'));
+  }
+
+  function createBody(chassis) {
     const car = {
-      handling,
-      hull: VehicleHull.taxi(handling),
-      boundRadius: hypot(handling.width, handling.length, handling.height) / 2,
+      ...chassis,
+      surfaces: VehicleSurfaces.standard,
       alreadySkidding: false,
-      wheels: Suspension.createWheels(handling),
+      wheels: Suspension.createWheels(chassis.handling),
       x: 0,
       z: 0,
       yaw: 0,
@@ -98,7 +210,36 @@ const VehiclePhysics = (() => {
     return car;
   }
 
+  function activateTraffic(t, surfaces) {
+    if (t.handling) return;
+    const pitch = t.pitch || 0;
+    const car = createBody(trafficModel(t.id));
+    Object.assign(t, car, {
+      npc: true,
+      surfaces,
+      x: t.x,
+      z: t.z,
+      yaw: t.r,
+      heading: t.r,
+      pitchCar: pitch,
+      elevation: t.h || 0,
+      speed: t.v * cos(pitch),
+      heaveV: t.v * sin(pitch),
+      viaduct: t.h ? Roads.bridgeAxis(t.x, t.z) : null,
+      contactAge: Infinity,
+      stuckTime: -2,
+      reverseTime: 0,
+    });
+  }
+
   function controls(car, input, forward, ticks) {
+    if (car.npc) {
+      car.steerAngle = input.steerAngle ?? 0;
+      car.pedal = input.throttle ?? 0;
+      car.throttle = abs(car.pedal);
+      car.brake = input.brake ?? 0;
+      return (car.brake * car.handling.brakeForce * ticks) / frequency ** 2;
+    }
     const { turn = 0, throttle = 0, reverse = 0, handbrake = false } = input;
     car.steer = clamp(car.steer + ((turn - car.steer) * ticks) / 5, -1, 1);
     const demand = throttle - reverse;
@@ -114,7 +255,8 @@ const VehiclePhysics = (() => {
   }
 
   function steering(car, body, forward, traction, handbrake) {
-    const { steeringLock, tarmac } = body.spec;
+    const { steeringLock } = body.spec;
+    const tarmac = car.surfaces.limit('WHEELBASE', 'TARMAC');
     let limit = steeringLock;
     const side = dot(body.move, body.right);
     const counter = car.steer * side > 0 && abs(side) > 0.05;
@@ -162,8 +304,8 @@ const VehiclePhysics = (() => {
     let spin = 0;
     for (const wheel of car.wheels) {
       if (!wheel.count) {
-        if (wheel.front && car.throttle > 0.5) spin += 10;
-        if (!wheel.front || !motion.thrust) wheel.angularSpeed *= 0.95;
+        if (wheel.driven && car.throttle > 0.5) spin += 10;
+        if (!wheel.driven || !motion.thrust) wheel.angularSpeed *= 0.95;
         else if (motion.thrust > 0 && wheel.angularSpeed < 1) wheel.angularSpeed -= 0.1;
         else if (motion.thrust < 0 && wheel.angularSpeed > -1) wheel.angularSpeed += 0.05;
       } else if (wheel.state === 'spinning') {
@@ -199,8 +341,8 @@ const VehiclePhysics = (() => {
     const rolling = dot(velocity, along);
     const lateral = dot(velocity, across);
     const bias = front ? spec.tractionBias : 1 - spec.tractionBias;
-    // Both pavement and tarmac belong to ROAD. The curb changes the normal and load.
-    let adhesion = motion.road * motion.traction * wheel.load * 2 * bias * ticks;
+    const grip = car.surfaces.wheelGrip(car, wheel);
+    let adhesion = grip * motion.traction * 2 * bias * ticks;
     const previous = wheel.state === 'air' ? wheel.beforeLift : wheel.state;
     if (previous !== 'rolling') {
       // ProcessWheel's static latch lasts for the simulation, including later launches.
@@ -211,7 +353,7 @@ const VehiclePhysics = (() => {
 
     const brakeBias = front ? spec.brakeBias : 1 - spec.brakeBias;
     let brake = (!front && handbrake ? 20000 : motion.brake) * 2 * brakeBias;
-    const driven = front && !brake && motion.thrust !== 0;
+    const driven = wheel.driven && !brake && motion.thrust !== 0;
     let push = 0;
     let side = -lateral / car.contacts;
     let state = 'rolling';
@@ -254,26 +396,44 @@ const VehiclePhysics = (() => {
     VehicleBody.turn(body, wheel.point, scale(impulse, mass));
   }
 
+  // DoSoftGroundResistance acts on the last completed suspension contacts.
+  function sandResistance(car, body, ticks) {
+    const sand = car.wheels.find((w) => w.compression && car.surfaces.isSand(w.material));
+    if (!sand) return;
+    if (car.npc) {
+      body.move = scale(body.move, 1 - 0.005 * (1 - sand.rain) * ticks);
+      return;
+    }
+    let horizontal = sub(body.move, scale(body.up, dot(body.move, body.up)));
+    const speed = hypot(...horizontal);
+    let resistance = 0.005;
+    if (speed > 0.3) {
+      horizontal = scale(horizontal, 0.3 / speed);
+      resistance *= max(0.2, 1 - 2 * speed);
+    }
+    if (body.spec.offRoadAbility2) resistance *= 0.3;
+    if (sand.rain > 0.2) resistance *= 1.2 - sand.rain;
+    body.move = sub(body.move, scale(horizontal, resistance * ticks));
+  }
+
   function step(car, input, surface, dt) {
     if (dt <= 0) return;
-    const { rain = 0, ice = 0 } = surface;
     const ticks = min(3, dt * frequency);
     const body = VehicleBody.read(car);
     const { spec } = body;
     const before = dot(body.move, body.forward);
     const brake = controls(car, input, before, ticks);
-    if (!car.contacts) airControl(body, input, ticks);
+    if (!car.npc && !car.contacts) airControl(body, input, ticks);
+    sandResistance(car, body, ticks);
     VehicleBody.gravityAndDrag(body, ticks);
     car.friction = null;
     Suspension.support(car, body, surface, ticks);
     const forward = dot(body.move, body.forward);
     if (input.gearChange && !brake) gearChange(car, body, forward);
-    const driven = car.wheels[0].count > 0 || car.wheels[1].count > 0;
+    const driven = car.wheels.some((w) => w.driven && w.count > 0);
     const thrust = Transmission.drive(car, forward, car.pedal, input.nitro, driven, ticks);
     const traction = (spec.traction / 250) * 0.25;
-    steering(car, body, forward, traction, input.handbrake);
-    // The winter surface maps to the WET adhesion group, above ROAD.
-    const winterGrip = spec.winter * (spec.offRoadAbility2 ? 1.4 : 1);
+    if (!car.npc) steering(car, body, forward, traction, input.handbrake);
     const motion = {
       ticks,
       brake,
@@ -282,7 +442,6 @@ const VehiclePhysics = (() => {
       handbrake: input.handbrake,
       sin: sin(car.steerAngle),
       cos: cos(car.steerAngle),
-      road: lerp(spec.tarmac * (1 + spec.wetGrip * rain), winterGrip, ice),
     };
     car.tireSlip = 0;
     for (const wheel of car.wheels) tire(car, body, wheel, motion);
@@ -306,5 +465,5 @@ const VehiclePhysics = (() => {
     return next;
   }
 
-  return { createVehicle, resetMotion, stop, step, stepSeconds };
+  return { createVehicle, trafficModel, activateTraffic, resetMotion, stop, step, stepSeconds };
 })();

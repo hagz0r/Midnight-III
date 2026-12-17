@@ -90,6 +90,14 @@ function createActorRenderer(
     return [a + i * step, b - j * step];
   }
   function drawActors(rear = false) {
+    function orient(frame) {
+      const renderAxis = ([x, z, y]) => [x, y, z];
+      gl.uniformMatrix3fv(loc(solid, 'chassis'), false, [
+        ...renderAxis(frame.right),
+        ...renderAxis(frame.up),
+        ...renderAxis(frame.forward),
+      ]);
+    }
     function pose(obj, a, b, r, v = 0, h = 0, p = 0) {
       gl.uniform2f(loc(solid, 'poseFX'), v === 1 ? h + taxi.spring : h, p);
       gl.uniform4f(loc(solid, 'body'), a, b, sin(r), cos(r));
@@ -100,9 +108,12 @@ function createActorRenderer(
     tracks.draw();
     gl.uniform1i(loc(solid, 'vehicle'), 1);
     if (weather.anime > 0.01) skylineRobots(pose);
-    for (const [a, b, r, id, h, p, stopping, visibility = 1] of trafficState.cars) {
+    for (const [a, b, r, id, h, p, stopping, visibility = 1, lean, origin] of trafficState.cars) {
       gl.uniform2f(loc(solid, 'trafficFX'), Number(!!stopping), 1 - visibility);
-      pose(fleet[id], a, b, r, 0, h, p);
+      if (origin != null) {
+        orient(VehicleBody.axes({ yaw: r, pitchCar: p, lean }));
+        pose(fleet[id], a, b, r, 3, h, origin);
+      } else pose(fleet[id], a, b, r, 0, h, p);
     }
     gl.uniform2f(loc(solid, 'trafficFX'), 0, 0);
     for (let T of near) {
@@ -158,12 +169,7 @@ function createActorRenderer(
     if (rear) return;
     const spec = taxi.handling;
     const frame = VehicleBody.axes(taxi);
-    const renderAxis = ([x, z, y]) => [x, y, z];
-    gl.uniformMatrix3fv(loc(solid, 'chassis'), false, [
-      ...renderAxis(frame.right),
-      ...renderAxis(frame.up),
-      ...renderAxis(frame.forward),
-    ]);
+    orient(frame);
     gl.uniform4f(loc(solid, 'axle'), spec.halfTrack, spec.frontAxle, spec.originHeight, spec.rearAxle);
     gl.uniform1f(loc(solid, 'tireRadius'), spec.wheelRadius);
     gl.uniform4fv(
