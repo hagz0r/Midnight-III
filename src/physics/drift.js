@@ -5,7 +5,7 @@
 function createDriftScore() {
   const minimumAngle = (10 * Math.PI) / 180;
   const maximumAngle = (55 * Math.PI) / 180;
-  const linkWindow = 0.72;
+  const linkWindow = 0.95;
   let points = 0;
   let duration = 0;
   let gap = 0;

@@ -452,14 +452,36 @@ if(detail.z==4.) {
   float angle=pos.x+clock*2.+sin(pos.z*.31+clock*2.5);
   v=mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*v;
 }
+uv=corner;style=detail.z;
+if(style==7.){
+  // Collapse invisible billboards before they can fill the screen near the camera.
+  v*=step(1.,center.w);
+  c=vec3(rgb.x*smoothstep(1.,3.8,center.w),rgb.yz);
+}else c=rearGrade(rgb)*(1.-smoothstep(112.,245.,center.w));
 gl_Position=center+vec4(v*detail.xy*lens,0.,0.);
-uv=corner;c=rearGrade(rgb)*(1.-smoothstep(112.,245.,center.w));style=detail.z;
 }`,
-    `
+    common +
+      `
 in vec3 c;in vec2 uv;flat in float style;
 out vec4 col;
 void main(){
 float d=dot(uv,uv);float a=0.;
+if(style==7.){
+  if(d>=1. || c.x<.001) discard;
+  float age=c.z;
+  vec2 seed=vec2(193.,79.)*c.y;
+  vec2 q=uv*2.7+seed-vec2(age*1.6,age*3.1);
+  vec2 curl=texture(tex,q/256.).rg-.5;
+  float cloud=texNoise(q*1.72+curl*1.4)*.6+texNoise(q*3.9-curl*1.7)*.28+texNoise(q*8.6)*.12;
+  float edge=d+.4*(.5-cloud);
+  float alpha=c.x*(1.-smoothstep(.03,1.,age))*(1.-smoothstep(.04,.94,edge))*(.48+.85*cloud);
+  vec3 smoke=mix(vec3(.48,.52,.57),vec3(.84,.84,.83),weather.x);
+  smoke=mix(smoke,vec3(.79,.88,.99),weather.y*.74);
+  smoke+=vec3(.32,.048,.009)*(1.-smoothstep(.01,.26,age))*(.55+fx.y*.45);
+  smoke*=.74+.44*cloud+.1*uv.y;
+  col=vec4(rearGrade(smoke)*alpha,alpha);
+  return;
+}
 if(style<.5)a=max(0.,exp(-d*4.)-.019);
 else if(style<1.5)a=(1.-smoothstep(.16,1.,d))/(1.+d*18.)+.55*exp(-d*280.);
 else if(style<2.5) a=(1.-smoothstep(.07,.99,d))*(.82+.18*cos(atan(uv.y,uv.x)*6.));

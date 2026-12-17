@@ -98,8 +98,8 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
     const driver = camera.mode === 3;
     const turn = preview ? preview.turn : clamp(taxi.yawRate * 0.79, -1, 1);
     camera.turn = lerp(camera.turn, turn, 1 - exp(-dt * (abs(turn) > abs(camera.turn) ? 15 : 7)));
-    const drift = preview ? 0 : taxi.sliding;
-    const lateral = turn * moving;
+    const drift = spring('slide', preview ? 0 : max(taxi.sliding, taxi.drift), 15, dt);
+    const lateral = lerp(turn, camera.turn, drift) * moving;
     const inertia = profile.cameraInertia * motion * (0.28 + 0.72 * moving);
     const engine = taxi.engineRPM / 7000;
     enginePhase += dt * (33 + 54 * engine);
@@ -113,8 +113,9 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
     const gust = weather.mono * weather.gust * profile.windIntensity * 0.0025 * sin(weather.clock * 13);
     const braking = spring('brake', max(-acceleration, 0), 16, dt);
     const pull = spring('pull', max(acceleration, 0), 9, dt);
-    camera.surge = (0.38 * braking - 0.28 * pull) * inertia;
-    camera.sway = spring('lateral', -lateral * 0.44, 9.5, dt) * inertia;
+    const pullback = driver ? 0 : drift * (0.94 + 0.42 * camera.close);
+    camera.surge = (0.38 * braking - 0.28 * pull - pullback) * inertia;
+    camera.sway = spring('lateral', -lateral * (0.44 + 0.26 * drift), 9.5, dt) * inertia;
     camera.lift = (road + rumble + gust + (driver ? taxi.spring * 0.48 : 0)) * shake;
     camera.nod = (braking * 0.031 - pull * 0.015) * inertia + camera.lift * 0.16;
     camera.roll = spring('drift', -lateral * (0.014 + 0.048 * drift), 10, dt) * inertia;
@@ -123,7 +124,7 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
 
     // Keep the exit of a bend in view using the car's rotation and actual travel direction.
     const lead = spring('lookAhead', lateral * (driver ? 0.07 : 0.14), 14, dt) * inertia;
-    const aim = lerp(taxi.yaw, taxi.heading, (driver ? 0.28 : 0.68) * drift) + lead;
+    const aim = lerp(taxi.yaw, taxi.heading, (driver ? 0.31 : 0.78) * drift) + lead;
     camera.camYaw = lerp(camera.camYaw, aim, 1 - exp(-dt * (driver ? 28 : 13 - 3 * drift)));
     if (!camera.drag) {
       const look = ((session.down.KeyE || 0) - (session.down.KeyQ || 0)) * 1.51;

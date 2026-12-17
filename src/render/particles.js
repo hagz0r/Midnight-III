@@ -7,7 +7,7 @@ function createParticles(
   cityTiles,
   audio,
 ) {
-  const { rnd, TAU, sq, clamp, mod } = GameMath;
+  const { rnd, TAU, sq, clamp, mod, smooth } = GameMath;
   const { floor, sqrt, cos, sin, hypot, exp, min, max, abs } = Math;
   const { party, near } = cityTiles;
   const { playFX } = audio;
@@ -53,8 +53,9 @@ function createParticles(
     0.6 + rnd() * 0.9,
     rnd(),
   ]);
-  let plumes = [],
-    rockets = [],
+  const plumes = [];
+  let emission = 0;
+  let rockets = [],
     since = 1.83,
     flash = [0, 0, 0, 0];
   function salvo(X, Z, h, age = -1.3) {
@@ -219,6 +220,64 @@ function createParticles(
     }
   }
 
+  function tireSmoke(dt) {
+    const speed = abs(taxi.speed);
+    const spray = max(weather.wetRoad, weather.icyRoad) * smooth((speed - 6) / 23);
+    const slip = taxi.tireSlip;
+    const strength = max(slip, 0.24 * spray);
+    const quality = ArtProfiles.quality[art.options.quality].density;
+    const reduced = art.options.reducedMotion;
+    const rate = (12 + 1.18 * speed) * smooth(strength / 0.38) * quality * (reduced ? 0.6 : 1);
+    // Sample along the path between frames, including multiple pairs at high speed.
+    emission = rate > 0 && !art.preview ? emission + rate * dt : 0;
+    while (emission >= 1) {
+      emission--;
+      const age = emission / rate;
+      const vx = sin(taxi.heading) * taxi.speed;
+      const vz = cos(taxi.heading) * taxi.speed;
+      for (const side of [-1, 1]) {
+        const wheel = rearWheelContact(taxi, side);
+        const spread = side * (1.1 + rnd() * 1.8 + slip * 1.7);
+        const wake = 0.09 + 0.12 * rnd();
+        const seed = rnd();
+        plumes.push({
+          x: wheel.x - vx * age,
+          y: wheel.y + 0.13,
+          z: wheel.z - vz * age,
+          vx: vx * wake + cos(taxi.yaw) * spread,
+          vz: vz * wake - sin(taxi.yaw) * spread,
+          age: age - dt,
+          life: (0.95 + 0.55 * seed) * (1 - 0.23 * weather.wetRoad),
+          size: (0.82 + rnd() * 0.36) * (0.6 + 0.4 * strength),
+          opacity: strength * (reduced ? 0.26 : 0.56) * (1 - 0.4 * weather.anime),
+          spray,
+          seed,
+        });
+      }
+    }
+    let active = 0;
+    for (const p of plumes) {
+      p.age += dt;
+      const t = p.age / p.life;
+      if (t >= 1) continue;
+      plumes[active++] = p;
+      const travel = (1 - exp(-p.age * 2.4)) / 2.4;
+      const x = p.x + p.vx * travel + weather.wind[0] * p.age * 0.24;
+      const z = p.z + p.vz * travel + weather.wind[1] * p.age * 0.24;
+      const size = p.size * (0.32 + 1.52 * sqrt(t) + 0.82 * t);
+      const height = size * (0.61 + 0.29 * t);
+      const y = p.y + height * 0.48 + t * (0.54 + 0.52 * p.seed);
+      // Smoke instances carry opacity, noise seed and age instead of an additive light colour.
+      glow(x, y, z, p.opacity, p.seed, t, size, height, 7);
+      if (p.spray > 0 && p.age < 0.39 && !reduced) {
+        const light = p.spray * (1 - p.age / 0.39) * 0.54;
+        const lift = p.age * (2.5 + 2.1 * p.seed - 6.4 * p.age);
+        glow(x, p.y + lift, z, light * 0.74, light * 0.85, light, 0.021, 0.046, 3);
+      }
+    }
+    plumes.length = active;
+  }
+
   function effects(dt, eye) {
     idx = 0;
     fireworks(dt);
@@ -243,6 +302,9 @@ function createParticles(
         ...rest,
       );
     }
+    const boost = art.preview ? camera.boost : taxi.boost;
+    const pop =
+      art.preview || art.options.reducedMotion ? 0 : taxi.throttle * smooth(taxi.shiftDelay / 0.09);
     for (let s of [-1, 1]) {
       local(s * 0.907, 0.742, -2.845, 1.01 + taxi.brake, 0.044, 0.017, 1.19, 0.399, 1);
       local(s * 0.907, 0.744, -2.869, 0.217 + 0.24 * taxi.brake, 0.007, 0.003, 1.58, 0.83);
@@ -260,41 +322,22 @@ function createParticles(
             0.65 + i * 0.161,
           );
       }
-      const boost = art.preview ? camera.boost : taxi.boost;
-      if (boost > 0.03) {
-        local(s * 0.703, 0.311, -2.699, 0.16 * boost, 1.04 * boost, 1.54 * boost, 1.19, 1.18, 1);
-        for (let i = 0; i < 8; i++)
-          local(s * 0.703, 0.29, -2.7 - i * 0.181, 0.09 * boost, 0.364 * boost, 0.66 * boost, 0.28, 0.114);
+      if (boost + pop > 0.03) {
+        const flicker = art.options.reducedMotion ? 1 : 1 + 0.15 * sin(weather.clock * 41 + s);
+        const length = (1.6 * boost + 0.91 * pop) * flicker;
+        const r = 0.18 * boost + 1.36 * pop;
+        const g = 0.89 * boost + 0.58 * pop;
+        const b = 1.5 * boost + 0.14 * pop;
+        local(s * 0.68, 0.32, -2.82, r, g, b, 0.95, 0.82, 1);
+        for (let i = 0; i < 9; i++) {
+          const u = i / 9;
+          const w = 0.21 - 0.14 * u;
+          const power = 0.82 * (1 - u);
+          local(s * 0.68, 0.32 + u * 0.035, -2.84 - length * u, r * power, g * power, b * power, w, w);
+        }
       }
-      if (rnd() < dt * (13 + abs(taxi.speed) * 2.44))
-        plumes.push([
-          taxi.x + s * 0.72 * uz - 2.56 * ux,
-          taxi.z - s * 0.72 * ux - 2.56 * uz,
-          0,
-          rnd(),
-          s,
-          taxi.sliding + 0.25,
-          ux,
-          uz,
-          taxi.elevation,
-        ]);
     }
-    plumes = plumes.filter((p) => p[2] < 1.21);
-    for (let p of plumes) {
-      let a = (p[2] += dt),
-        u = a * (1 + p[3]),
-        f = 0.129 * p[5] * clamp(1 - a);
-      glow(
-        p[0] + u * (p[4] * p[5] - p[6]),
-        p[8] + 0.25 + 0.61 * u,
-        p[1] - u * p[7],
-        f * 0.82,
-        f * 0.89,
-        f,
-        0.37 + u,
-        0.322 + u * 0.51,
-      );
-    }
+    tireSmoke(dt);
     for (let t of near)
       for (let l of t.lights) {
         let dx = l[0] - eye[0],
@@ -345,7 +388,8 @@ function createParticles(
   }
 
   function resetParticles() {
-    plumes = [];
+    plumes.length = 0;
+    emission = 0;
     rockets = [];
     since = 3.1;
     flash = [0, 0, 0, 0];

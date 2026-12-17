@@ -217,12 +217,13 @@ function createAudio(state) {
       'bandpass',
     );
     const lateralLoad = smooth((abs(taxi.yawRate) * s - 9) / 17);
-    const slipSpeed = clamp(abs(s * Math.sin(taxi.yaw - taxi.heading)) / 12);
+    const slip = taxi.tireSlip;
+    const squeal = clamp(0.15 * lateralLoad + 0.62 * slip + 0.15 * slide + taxi.brake * 0.1 * motion);
     bed(
       'rubber',
-      texture * clamp(0.18 * lateralLoad + 0.73 * slide + (taxi.brake ? 0.16 * motion : 0)) * 0.89,
-      0.68 + 0.39 * slipSpeed + 0.21 * motion,
-      1240 + 2250 * slipSpeed + 380 * pull,
+      texture * squeal * 0.84,
+      0.68 + 0.28 * slip + 0.21 * motion + 0.14 * r,
+      1240 + 2250 * slip + 380 * pull,
       0.17,
       0.71,
     );

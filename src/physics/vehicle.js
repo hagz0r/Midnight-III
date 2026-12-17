@@ -16,9 +16,11 @@ const VehiclePhysics = (() => {
     brakeForce: 19.7,
     brakeBias: 0.63,
     tractionLoss: 0.76,
+    driftAngle: 0.465,
+    driftLinkTime: 0.4,
     reverseLimit: 11,
     speedLimit: 58,
-    acceleration: Object.freeze([0, 10.4, 9.5, 8.6, 7.6, 6.7, 6.3]),
+    acceleration: Object.freeze([0, 11.6, 10.7, 9.8, 9.1, 8.4, 7.8]),
     rpmPerSpeed: Object.freeze([0, 548, 351, 247, 185, 149, 123]),
   });
 
@@ -28,6 +30,8 @@ const VehiclePhysics = (() => {
     car.yawRate = 0;
     car.sliding = 0;
     car.drift = 0;
+    car.driftWindow = 0;
+    car.tireSlip = 0;
     car.acceleration = 0;
     car.boost = 0;
     car.brake = 1;
@@ -57,27 +61,43 @@ const VehiclePhysics = (() => {
     car.shiftDelay = max(0, car.shiftDelay - dt);
     if (rpm > 5920 && car.gear < rpmPerSpeed.length - 1) {
       car.gear++;
-      car.shiftDelay = 0.134;
+      car.shiftDelay = 0.095;
     } else if (rpm < 2780 && car.gear > 1) {
       car.gear--;
     }
     const rev = max(865 + throttle * 920, speed * rpmPerSpeed[car.gear]);
-    const target = clamp(rev + car.sliding * 940 + car.boost * 422 + throttle * 330, 820, 7040);
+    const target = clamp(rev + car.tireSlip * throttle * 1220 + car.boost * 422 + throttle * 330, 820, 7040);
     car.engineRPM = lerp(car.engineRPM, target, 1 - exp(-dt * (car.shiftDelay ? 20 : 10)));
   }
 
   function steering(car, controls, speed, slip, dt) {
     const { turn = 0, handbrake } = controls;
     const counter = turn * slip < -0.1;
-    const response = counter || !turn ? 32 : 14 - min(speed * 0.11, 5);
+    const changingSide = turn * car.steer < 0;
+    const response = !turn || changingSide ? 38 : handbrake || counter ? 24 : 14.8 - min(speed * 0.09, 3.5);
     car.steer = lerp(car.steer, turn, 1 - exp(-response * dt));
     // A nudge should trim the line. Holding the key progressively unlocks full steering.
     const input = car.steer * (0.38 + 0.62 * car.steer * car.steer);
     const lock = car.handling.steeringLock;
-    const sensitivity = lerp(445, 295, smooth((speed - 18) / 20));
+    const sensitivity = lerp(540, 375, smooth((speed - 18) / 17));
     const limit = lock / (1 + (speed * speed) / sensitivity);
     const extra = handbrake ? 0.55 : counter ? 0.42 : car.drift * 0.21;
     return input * lerp(limit, lock, extra);
+  }
+
+  function updateDrift(car, controls, fast, braking, dt) {
+    const { turn = 0, handbrake, throttle = 0 } = controls;
+    const initiating = handbrake || (braking && throttle > 0);
+    const sustain = throttle > 0 && car.driftWindow > 0;
+    const active = abs(turn) > 0.15 && (initiating || sustain);
+    // Forgive a handbrake tap just before turn-in and a longer pause between
+    // bends. Without steering input the tires start regaining grip immediately.
+    if (car.speed < 8) car.driftWindow = 0;
+    else if (active) car.driftWindow = car.handling.driftLinkTime;
+    else car.driftWindow = max(handbrake ? 0.12 : 0, car.driftWindow - dt);
+    const target = active ? fast : 0;
+    const response = target > car.drift ? 21 : 8;
+    car.drift = lerp(car.drift, target, 1 - exp(-response * dt));
   }
 
   // The drive and lateral forces at an axle share one contact patch budget.
@@ -92,7 +112,10 @@ const VehiclePhysics = (() => {
     const spec = car.handling;
     const { rain = 0, ice = 0, curb = 0 } = surface;
     const roadGrip = 1 - 0.11 * rain - 0.36 * ice - 0.14 * curb;
-    const grip = spec.grip * roadGrip * lerp(1.43, 0.91, handbrake ? 1 : car.drift);
+    const speedGrip = smooth((car.speed - 12) / 22);
+    // Braking gives the front tires more bite to tighten a powered slide.
+    const powerSlide = braking ? 0 : handbrake ? car.drift * 0.5 : car.drift;
+    const grip = spec.grip * roadGrip * lerp(1.5 + 0.55 * speedGrip, 1 + 0.28 * speedGrip, powerSlide);
     const frontArm = spec.wheelbase * (1 - spec.frontWeight);
     const rearArm = spec.wheelbase * spec.frontWeight;
     const transfer = (spec.centreHeight * car.acceleration) / (9.81 * spec.wheelbase);
@@ -101,9 +124,9 @@ const VehiclePhysics = (() => {
     const rearGrip = grip * (1 - frontLoad) * lerp(1, spec.tractionLoss, car.drift);
     const brake = braking ? -sign(car.speed) * spec.brakeForce * roadGrip * (1 - 0.07 * ice) : 0;
     const frontDrive = clamp(brake * spec.brakeBias, -frontGrip, frontGrip);
-    const torque = spec.acceleration[car.gear] * (car.shiftDelay ? 0.46 : 1);
+    const torque = spec.acceleration[car.gear] * (car.shiftDelay ? 0.56 : 1);
     const cornering = smooth((abs(car.steer) - 0.48) / 0.52) * (1 - car.drift);
-    const pull = pedal * (pedal > 0 ? torque * (1 - 0.63 * cornering) : 5.8);
+    const pull = pedal * (pedal > 0 ? torque * (1 - 0.57 * cornering) : 5.8);
     const request = braking ? brake * (1 - spec.brakeBias) : pull;
     const rearDrive = handbrake
       ? -sign(car.speed) * rearGrip * 0.93
@@ -113,12 +136,13 @@ const VehiclePhysics = (() => {
     const sideways = -car.speed * sin(slip);
     const frontSlip = sideways + frontArm * car.yawRate - forward * tan(steerAngle);
     const rearSlip = sideways - rearArm * car.yawRate;
-    const front = cornerForce(frontSlip, forward, frontLoad * 112, frontGrip, frontDrive);
-    const rear = cornerForce(rearSlip, forward, (1 - frontLoad) * 142, rearGrip, rearDrive);
+    const front = cornerForce(frontSlip, forward, frontLoad * 147, frontGrip, frontDrive);
+    const rear = cornerForce(rearSlip, forward, (1 - frontLoad) * 188, rearGrip, rearDrive);
     return {
       lateral: front + rear,
       longitudinal: frontDrive + rearDrive,
       yawTorque: frontArm * front - rearArm * rear,
+      rearSlip,
     };
   }
 
@@ -140,13 +164,9 @@ const VehiclePhysics = (() => {
 
     const steerAngle = steering(car, controls, speed, slip, dt);
     const fast = smooth((car.speed - 5) / 6);
-    // Only the handbrake breaks rear traction. Power can sustain it through a brief direction change.
-    const sustain = throttle * smooth((car.drift - 0.15) / 0.4) * smooth(abs(car.steer) / 0.65);
-    const breakingLoose = fast * (handbrake ? 1 : sustain);
-    const response = breakingLoose > car.drift ? 16 : 6;
-    car.drift = lerp(car.drift, breakingLoose, 1 - exp(-response * dt));
+    updateDrift(car, controls, fast, braking, dt);
 
-    const { lateral, longitudinal, yawTorque } = axleForces(
+    const { lateral, longitudinal, yawTorque, rearSlip } = axleForces(
       car,
       steerAngle,
       slip,
@@ -157,11 +177,11 @@ const VehiclePhysics = (() => {
     );
     const thrust = longitudinal + (nitro ? 14 : 0);
     const overrun = !pedal && !handbrake ? smooth(speed / 10) * 1.65 : 0;
-    const drag = 0.56 + speed * speed * (throttle ? 0.0039 : 0.0056) + overrun;
+    const drag = 0.56 + speed * speed * (throttle ? 0.00315 : 0.0056) + overrun;
     const hill = speed > 0.4 ? 9.81 * sin(surface.grade ?? 0) * cos(car.heading) : 0;
     const slidePower = !braking && !handbrake ? car.drift * throttle : 0;
     const scrub = lateral * sin(slip);
-    const acceleration = thrust * cos(slip) - scrub + max(0, scrub) * 0.55 * slidePower - hill;
+    const acceleration = thrust * cos(slip) - scrub + max(0, scrub) * 0.57 * slidePower - hill;
     const previousSpeed = car.speed;
     const nextSpeed = previousSpeed + acceleration * dt;
     if ((braking || handbrake) && speed <= abs(acceleration) * dt + 0.15) {
@@ -183,19 +203,25 @@ const VehiclePhysics = (() => {
     const releasing = 1 - smooth(abs(car.steer) / 0.55);
     const turnRate =
       (transverse / (sign(car.speed || 1) * max(3, speed))) *
-      (1 - releasing * smooth(abs(slip) / 0.24) * 0.72);
+      (1 - releasing * smooth(abs(slip) / 0.16) * 0.86);
     // Help the driver hold a slide on digital controls. Lifting restores grip,
     // countersteering can carry the rotation through into the next corner.
-    const desiredSlip = 0.34 * car.steer * car.drift;
+    const desiredSlip = (spec.driftAngle + (handbrake ? 0.05 : 0)) * car.steer * car.drift;
     const stability = max(car.drift, smooth((abs(slip) - 0.09) / 0.24));
     const correction =
-      (desiredSlip - slip) * (10 + 22 * stability) + (turnRate - car.yawRate) * (3.7 + 4 * stability);
+      (desiredSlip - slip) * (14 + 58 * stability) + (turnRate - car.yawRate) * (4 + 8.5 * stability);
     const damping = 0.55 + 7 * releasing * (1 - stability);
     const freeYaw = car.yawRate + (yawAcceleration + correction - damping * car.yawRate) * dt;
     car.yawRate = lerp(bicycleRate, freeYaw, dynamic);
     car.yaw += car.yawRate * dt;
     car.heading = lerp(car.yaw, car.heading + turnRate * dt, dynamic);
-    car.sliding = smooth((abs(car.yaw - car.heading) - 0.055) / 0.34) * fast;
+    car.sliding = smooth((abs(car.yaw - car.heading) - 0.075) / 0.43) * fast;
+    // Rubber, skid marks and spray all respond to the same rear contact patch.
+    const scrubSpeed = handbrake ? max(speed * 0.65, abs(rearSlip)) : abs(rearSlip);
+    const spin = throttle * smooth((car.acceleration - 6) / 4) * (1 - smooth((speed - 3) / 7));
+    const skid = smooth((scrubSpeed - 2.4) / 8.6) * smooth(speed / 10);
+    const tireSlip = max(0.55 * spin, skid * max(car.brake, car.drift, car.sliding));
+    car.tireSlip = lerp(car.tireSlip, tireSlip, 1 - exp(-dt * (tireSlip > car.tireSlip ? 20 : 10)));
   }
 
   return { createVehicle, resetMotion, stop, step };

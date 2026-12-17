@@ -66,5 +66,6 @@ function resolveContact(car, nx, nz, otherSpeed = 0) {
   car.yawRate *= 1 - 0.8 * (1 - abs(side));
   car.yawRate += clamp(side * closing * 0.014, -0.38, 0.38);
   car.drift = 0;
+  car.driftWindow = 0;
   return closing;
 }

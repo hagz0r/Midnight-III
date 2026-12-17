@@ -124,6 +124,12 @@ function bindControls(
     ArrowDown: 'KeyS',
     ShiftRight: 'ShiftLeft',
   };
+  function press(key) {
+    session.down[key] = 1;
+    // Keep drift inputs that begin and end between animation frames.
+    if (key === 'Space') session.down.handbrakeTap = true;
+    if (key === 'KeyS' && session.down.KeyW) session.down.brakeTap = true;
+  }
   addEventListener('keydown', (e) => {
     if (art.preview) return;
     if (e.metaKey || e.altKey || e.ctrlKey) return;
@@ -202,7 +208,7 @@ function bindControls(
       nextDJ();
     }
     if (['KeyA', 'KeyD', 'KeyW', 'KeyS', 'KeyQ', 'KeyE', 'Space', 'ShiftLeft', 'Enter'].includes(k)) run();
-    session.down[k] = 1;
+    press(k);
   });
   addEventListener('keyup', (e) => {
     session.down[keys[e.code] || e.code] = 0;
@@ -216,7 +222,7 @@ function bindControls(
     b.onpointerdown = (e) => {
       b.setPointerCapture(e.pointerId);
       run();
-      session.down[b.dataset.key] = 1;
+      press(b.dataset.key);
       b.classList.add('pressed');
     };
     b.onlostpointercapture =

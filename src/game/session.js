@@ -93,7 +93,7 @@ function createLifecycle(
     if (session.paused) togglePause();
     run();
     if (!trip.onDuty) trip.target = null;
-    if (practice) session.hint('На 60–80 км/ч держи газ и поворот, коротко нажми пробел', 5);
+    if (practice) session.hint('60–80 км/ч · Держи газ и поворот, коротко нажми пробел или S', 5);
     else if (n === 2) session.hint('Мост Коулун   /   114 м прямо, по центральным полосам', 5);
   }
   return { run, recover, togglePause };

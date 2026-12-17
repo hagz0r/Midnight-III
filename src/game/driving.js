@@ -20,14 +20,13 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
     taxi.curbTimer = -10;
     taxi.viaduct = null;
   }
-  function updateNitro(dt) {
+  function updateNitro(dt, braking) {
     if (session.unlimited) {
       taxi.nitro = 1;
       taxi.nitroCooldown = 0;
     }
-    const { ShiftLeft, KeyS, Space } = session.down;
     const active = Boolean(
-      ShiftLeft && !KeyS && !Space && taxi.nitro > 0.001 && taxi.speed >= 0 && taxi.nitroCooldown <= 0,
+      session.down.ShiftLeft && !braking && taxi.nitro > 0.001 && taxi.speed >= 0 && taxi.nitroCooldown <= 0,
     );
     if (active && taxi.boost < 0.025) {
       playFX('drive', 0.33, 1.66, 0, 0.71, 0, 4500);
@@ -45,13 +44,16 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
   }
 
   function drive(dt) {
-    const { KeyW, KeyS, KeyD, KeyA, Space } = session.down;
+    const { KeyW, KeyS, KeyD, KeyA, Space, handbrakeTap, brakeTap } = session.down;
+    session.down.handbrakeTap = session.down.brakeTap = false;
     if (trip.boarding > 0 || trip.leaving > 3.05 || (session.race && session.time < session.race.go)) {
       VehiclePhysics.stop(taxi);
       taxi.engineRPM = lerp(taxi.engineRPM, KeyW ? 3600 : 910, 1 - exp(-dt * 6));
       return KeyW ? 0.48 : 0;
     }
-    const nitro = updateNitro(dt);
+    const handbrake = Boolean(Space || handbrakeTap);
+    const reverse = Boolean(KeyS || (KeyW && brakeTap));
+    const nitro = updateNitro(dt, handbrake || reverse);
     const gas = nitro || KeyW ? 1 : 0;
     const v = abs(taxi.speed);
     const previousGear = taxi.gear;
@@ -59,9 +61,9 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
       taxi,
       {
         throttle: gas,
-        reverse: KeyS || 0,
+        reverse: Number(reverse),
         turn: (KeyD || 0) - (KeyA || 0),
-        handbrake: Boolean(Space),
+        handbrake,
         nitro,
       },
       { rain: weather.wetRoad, ice: weather.icyRoad, grade: taxi.deckSlope, curb: taxi.curbLevel },

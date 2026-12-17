@@ -97,11 +97,53 @@ test('a brief handbrake tap sustains a wide powered drift at city speeds across 
     drive(car, 0.125, { throttle: 1, turn: 1, handbrake: true }, surface);
     drive(car, 5, { throttle: 1, turn: 1 }, surface);
     assert.ok(car.speed > 16 && car.speed < 25);
-    assert.ok(car.yaw - car.heading > 0.3 && car.yaw - car.heading < 0.55);
+    const degrees = ((car.yaw - car.heading) * 180) / Math.PI;
+    assert.ok(degrees > 27 && degrees < 32);
     assert.ok(car.speed / car.yawRate > 20);
+    assert.ok(car.tireSlip > 0.85);
     drive(car, 1, { throttle: 1 }, surface);
     assert.ok(Math.abs(car.yaw - car.heading) < 0.02);
+    assert.ok(car.tireSlip < 0.01);
   }
+});
+
+test('a quick brake tap between frames starts a drift and is consumed just once', () => {
+  for (const tap of ['handbrakeTap', 'brakeTap']) {
+    const state = context.createGameState();
+    const { taxi, session } = state;
+    session.practice = roads.driftPark(0);
+    taxi.speed = 20;
+    session.down = { KeyW: 1, KeyD: 1, [tap]: true };
+    const driving = context.createDriving(state, { playFX() {} }, {}, { near: [] });
+    driving.update(1 / 240);
+    assert.equal(session.down[tap], true);
+    driving.update(1 / 240);
+    assert.equal(taxi.brake, 1);
+    for (let i = 0; i < 16; i++) driving.update(1 / 30);
+    assert.equal(taxi.brake, 0);
+    assert.ok(taxi.speed > 18 && taxi.yaw - taxi.heading > 0.45);
+  }
+});
+
+test('early handbrake and a pause between opposite turns still link, then grip returns', () => {
+  const car = createVehicle();
+  const drift = createDriftScore();
+  car.speed = 20;
+  drive(car, 0.05, { throttle: 1, handbrake: true }, wet, drift);
+  drive(car, 0.08, { throttle: 1 }, wet, drift);
+  assert.equal(car.yaw, 0);
+  drive(car, 1, { throttle: 1, turn: 1 }, wet, drift);
+  assert.match(drift.label, /×1$/);
+  drive(car, 0.3, { throttle: 1 }, wet, drift);
+  drive(car, 0.8, { throttle: 1, turn: -1 }, wet, drift);
+  assert.ok(car.yaw - car.heading < -0.45);
+  assert.match(drift.label, /×2$/);
+  const exitHeading = car.heading;
+  drive(car, 0.65, { throttle: 1 }, wet, drift);
+  assert.ok(Math.abs(car.heading - exitHeading) < 0.21);
+  assert.ok(Math.abs(car.yaw - car.heading) < 0.035);
+  drive(car, 1, { throttle: 1, turn: 1 }, wet);
+  assert.ok(car.drift < 0.01);
 });
 
 function driveStraight(z, yaw, offset, viaduct, dt) {
@@ -162,6 +204,7 @@ test('a collision breaks the chain and glancing contact preserves tangential spe
   const tangent = Math.cos(car.heading) * car.speed;
   const impact = resolveContact(car, -1, 0);
   assert.ok(impact > 2.5);
+  assert.equal(car.driftWindow, 0);
   assert.ok(Math.abs(Math.cos(car.heading) * car.speed - tangent) < 1e-6);
   assert.equal(resolveContact(car, -1, 0), 0);
   assert.equal(drift.update(1 / 120, car, false), 0);
