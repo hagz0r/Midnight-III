@@ -159,7 +159,8 @@ function createFares({ trip, session, taxi }, audio) {
       trip.fare = 3.5 + distRide * 0.015;
       playScene();
     }
-    waitTime = canStop() && abs(taxi.speed) < 2.4 ? waitTime + dt : 0;
+    const called=trip.call===trip.target && session.time>=trip.callTime && session.time<trip.callTime+4;
+    waitTime = (trip.riding || called) && canStop() && abs(taxi.speed) < 2.4 ? waitTime + dt : 0;
     if (waitTime > 0.23) {
       taxi.speed = 0;
       waitTime = 0;
