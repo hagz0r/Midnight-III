@@ -124,22 +124,24 @@ function createActorRenderer(
           ]);
         }
     }
-    if (trip.target && !trip.riding && trip.onDuty) {
-      let [a, b] = avoidTaxi(...trip.target);
-      if (trip.boarding) {
-        let u = 1 - trip.boarding / 1.47;
-        a = lerp(a, taxi.x + cos(taxi.yaw) * 1.13 - sin(taxi.yaw) * 0.72, u);
-        b = lerp(b, taxi.z - sin(taxi.yaw) * 1.13 - cos(taxi.yaw) * 0.72, u);
+    if (trip.onDuty && !session.race && !trip.riding) {
+      const groups = trip.boarding ? [{pos:trip.target,cast:trip.cast}] : trip.waiting || [];
+      for (const {pos,cast} of groups) {
+        if (hypot(pos[0]-taxi.x,pos[1]-taxi.z)>112) continue;
+        cast.forEach((id,i)=>{
+          let [a,b] = avoidTaxi(pos[0]+i*.86,pos[1]+i*.62);
+          if (trip.boarding) {
+            const u = Math.min(1,(1-trip.boarding/1.47)*(i ? 1 : 1.35));
+            if (u>=1) return;
+            a = lerp(a,taxi.x+cos(taxi.yaw)*1.13-sin(taxi.yaw)*.72,u);
+            b = lerp(b,taxi.z-sin(taxi.yaw)*1.13-cos(taxi.yaw)*.72,u);
+          }
+          pose(passengerMesh(id,!trip.boarding && !i),a,b,Math.atan2(taxi.x-a,taxi.z-b),2);
+        });
       }
-      if (hypot(a - taxi.x, b - taxi.z) < 105)
-        pose(passengerMesh(trip.rides % 20, !trip.boarding), a, b, Math.atan2(taxi.x - a, taxi.z - b), 2);
     }
-    if (trip.leaving > 0)
-      pose(
-        passengerMesh(mod(trip.rides - 1, 20), false),
-        ...avoidTaxi(trip.exitPt[0], trip.exitPt[1] + (4 - trip.leaving) * 1.12),
-        0,
-      );
+    if (trip.leaving>0) trip.cast.forEach((id,i)=>pose(passengerMesh(id,false),
+      ...avoidTaxi(trip.exitPt[0]+i*.8,trip.exitPt[1]+(4-trip.leaving)*1.12),0));
     if (rear) return;
     pose(
       camera.mode === 3 && !camera.shooting ? models.cockpit : carmesh,
