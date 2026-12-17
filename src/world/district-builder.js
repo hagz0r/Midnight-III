@@ -324,6 +324,46 @@ function createDistrictBuilder(geometry) {
     box(X, 6.59, Z, 19.47, 0.37, 0.54, metal);
     box(X, 7.37, Z, 1.36, 1.49, 0.47, black);
   }
+  function canal(i,j) {
+    const mid=j*128+64, stone=[.415,.362,.31],cap=[.66,.59,.49];
+    const up=[0,1,0], x=i*128+warp(mid);
+    // Water continues across tile seams. Railings keep the open banks solid.
+    for(const side of [-1,1]){
+      const z=mid+side*10;
+      quad([x-64,.07,mid],[x-64,.07,z],[x+64,.07,z],[x+64,.07,mid],[.08,.22,.25],22,up);
+      const b=Roads.crossing(i,z);
+      for(const k of [-1,1]){
+        const start=b.x+k*b.half, end=x+k*64, w=abs(end-start);
+        box((start+end)/2,.31,z,w,.62,.62,stone);
+        box((start+end)/2,.69,z,w,.14,.81,cap);
+        fixtures.push({x:(start+end)/2,z,r:0,hw:w/2,hl:.32});
+      }
+    }
+    for(let z=mid-40;z<mid+40;z+=2){
+      const a=Roads.crossing(i,z), b=Roads.crossing(i,z+2);
+      const A=(s,h=0)=>[a.x+s*a.half,a.h+h+.025,z];
+      const B=(s,h=0)=>[b.x+s*b.half,b.h+h+.025,z+2];
+      quad(A(-1),B(-1),B(1),A(1),stone,0,up);
+      for(const s of [-1,1]){
+        const lo=A(s), hi=B(s),face=[-s,0,0];
+        quad(lo,hi,B(s,.76),A(s,.76),stone,1,face);
+        quad([lo[0],0,z],[hi[0],0,z+2],hi,lo,stone,1,[-s,0,0]);
+        pole(A(s,.79),B(s,.79),.19,cap,1,.19,6);
+        const dx=hi[0]-lo[0];
+        fixtures.push({x:(lo[0]+hi[0])/2,z:z+1,r:Math.atan2(dx,2),hw:.16,hl:hypot(dx,2)/2});
+        if((z-mid)%10===0){
+          box(lo[0],lo[1]+.52,z,.57,1.04,.57,stone);
+          box(lo[0],lo[1]+1.08,z,.66,.14,.66,cap);
+          if(abs(z-mid)===20){
+            pole(A(s,1.1),A(s,3.48),.066,black);
+            box(lo[0],lo[1]+3.63,z,.44,.56,.44,amber,4);
+            box(lo[0],lo[1]+3.96,z,.59,.13,.59,black);
+            lights.push([...A(s,3.63),.95,.53,.22,3,3,1]);
+          }
+        }
+      }
+    }
+  }
   function district(i, j) {
     let r = rng(72363 + Math.imul(i, 678671) + Math.imul(j, 100077)),
       X = i * 128,
@@ -338,6 +378,7 @@ function createDistrictBuilder(geometry) {
     fixtures = [];
     let highway = D === 2 && offset(i) === 0 && localZ(Z) >= 128 && localZ(Z) <= 640;
     let beach = D === 3 && offset(i) % 3 === 0;
+    if (Roads.canalRow(i,j)) canal(i,j);
     if (highway) bridge(X, Z);
     if (beach) shore(X, Z, -1);
     if (D === 6 && offset(i) % 3 === 1) wires(X, Z);
@@ -361,6 +402,7 @@ function createDistrictBuilder(geometry) {
           continue;
         }
         for (let t of [-47, -25, 25, 47]) {
+          if (!dir && Roads.canalRow(i,t>0?j:j-1)) continue;
           let [a, _, c] = pos(t, 8.48);
           if (!dark || t === 25 * s) lamp(a, c, dir ? (s > 0 ? PI : 0) : (-s * PI) / 2);
           if (D == 3 && !dir) palm(...[a + s * 1.96, c + 5], r);
@@ -373,8 +415,9 @@ function createDistrictBuilder(geometry) {
           }
         }
         for (let tr of [-1, 1]) {
+          const crossing=!dir && Roads.canalRow(i,tr>0?j:j-1);
           let loc = (t, b, h) => pos(tr * t, b, h);
-          for (let t = 8 + junction; t < 64; t += 4) {
+          for (let t = 8 + junction; t < (crossing?22:64); t += 4) {
             let edge = D == 4 ? 0.26 : 0.152;
             quad(
               loc(t, 7.52, 0),
@@ -403,7 +446,7 @@ function createDistrictBuilder(geometry) {
             continue;
           }
           let bank = D == 1 && s == -1 && dir == 0 && offset(i) % 3 === 0;
-          if (bank) {
+          if (bank && !crossing) {
             for (let t = 11; t < 64; t += 3) {
               quad(
                 loc(t, 9.33, 0.19),
@@ -429,6 +472,7 @@ function createDistrictBuilder(geometry) {
           }
           for (let q = dir ? 1 : 0; q < 4; q++) {
             let t = tr * (19.24 + 12.78 * q);
+            if (crossing && q>=1) continue;
             if (highway && abs(t) < 43) continue;
             let sweep = !dir && bend(Z + t) !== 0 && q > 0;
             let [a, _, c] = pos(t, (bank ? 21.2 : 12.21 + r() * 0.27) + (sweep && q !== 3 ? 3.65 : 0));
@@ -456,6 +500,7 @@ function createDistrictBuilder(geometry) {
             block(a, c, dir, s, r, D, q + (tr > 0 ? 4 : 0), dark && !stop, stop);
           }
           if (D == 1 && center && s == 1 && tr == 1 && !dir) tower(X + warp(Z + 26) + 22, Z + 26);
+          if(crossing) continue;
           for (let n = 0; n < (dark ? 1 : D == 4 ? 1 : 3); n++) {
             let [a, _, c] = pos(tr * (27 + r() * 22), 8.49 + r() * 0.47);
             crowds.push([a, c, dir, tr, r() * TAU, r()]);
@@ -516,7 +561,7 @@ function createDistrictBuilder(geometry) {
           let v = L(0, k * 4, 0);
           box(v[0], v[1] / 2, v[2], 1.83, v[1], 2.34, iron);
         }
-        if (t === 344 || t === 424) {
+        if (t === 248 || t === 524) {
           for (let s of [-1, 1]) {
             let d = s * 7.69,
               v = L(0, d, 0);
@@ -545,7 +590,7 @@ function createDistrictBuilder(geometry) {
           pole(L(-0.3 * R, k * 7.2, 0.85), L(-0.3 * R, k * 7.2, 8.99), 0.077, l, 4);
           sign(...L(0, k * 3.55, 7.97), R === 1 ? PI : 0, 6.77, 1.61, k === 1 ? 19 : 16, l);
         }
-        if (t === 180) sign(...L(0, k * 4, 6.86), PI, 6.8, 1.53, k === 1 ? 19 : 16, l);
+        if (t === 128 || t === 392) sign(...L(0, k * 4, 6.86), PI, 6.8, 1.53, k === 1 ? 19 : 16, l);
       }
     }
   }

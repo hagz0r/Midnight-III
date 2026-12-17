@@ -31,7 +31,23 @@ const Roads = (() => {
     return 14.2 * smooth((t - 68) / 131) * smooth((700 - t) / 131);
   }
   function fork(t) {
-    return 23 * smooth((t - 202) / 126) * smooth((566 - t) / 126);
+    // Two decisions with a shared straight for changing sides.
+    return 16 * smooth((t-148)/90)*smooth((354-t)/84)
+      + 21 * smooth((t-414)/92)*smooth((636-t)/94);
+  }
+  // A canal runs halfway between intersections. Each crossing has its own
+  // centreline, width and crown, shared by mesh, vehicles and navigation.
+  function canalRow(i,j) {
+    return world(i,j)===1 && world(i,j+1)===1 && [0,2,5,8,10,13,15].includes(mod(j,width));
+  }
+  function crossing(i,z) {
+    const j=floor(z/128), d=z-j*128-64;
+    if(abs(d)>40 || !canalRow(i,j)) return null;
+    const k=mod(i*7+j*3,5), f=smooth((40-abs(d))/30);
+    const drift=(k%2 ? -1:1)*(k===0?2:5.4);
+    const shift=f*(drift+3.4*sin(d*.089));
+    return {x:i*128+warp(z)+shift, shift, f, h:2.12*f,
+      half: (8+avenue(i))*(1-f)+(k===0?6.6:4.15+.32*k)*f};
   }
   function bridgeAxis(a, b) {
     let u = Math.round((a - warp(b)) / span),
@@ -52,7 +68,7 @@ const Roads = (() => {
     return Math.atan((warp(z + 0.1) - warp(z - 0.1)) * 5);
   }
   return {
-    world,
+    canalRow, crossing, world,
     offset,
     dimRoad,
     avenue,
