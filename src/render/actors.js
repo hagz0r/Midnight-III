@@ -16,6 +16,7 @@ function createActorRenderer(
   const { warp, avenue } = Roads;
   const { loc, solid } = programs;
   const { fleet, pedestrians, passengerMesh, carmesh, doorPanel } = models;
+  const tracks = createTireTracks(gl, geometry);
   const mechBank = new Map();
   function mechPose(lift, style) {
     let key = style * 40 + lift;
@@ -95,9 +96,15 @@ function createActorRenderer(
       gl.uniform1i(loc(solid, 'role'), v);
       obj.draw();
     }
+    if (!rear && !session.paused) tracks.record(taxi, session.practice);
+    tracks.draw();
     gl.uniform1i(loc(solid, 'vehicle'), 1);
     if (weather.anime > 0.01) skylineRobots(pose);
-    for (let [a, b, r, id, h, p] of trafficState.cars) pose(fleet[id], a, b, r, 0, h, p);
+    for (const [a, b, r, id, h, p, stopping, visibility = 1] of trafficState.cars) {
+      gl.uniform2f(loc(solid, 'trafficFX'), Number(!!stopping), 1 - visibility);
+      pose(fleet[id], a, b, r, 0, h, p);
+    }
+    gl.uniform2f(loc(solid, 'trafficFX'), 0, 0);
     for (let T of near) {
       for (let [a, b, dir, side, f, k] of T.crowds) {
         if (sq(a - taxi.x) + sq(b - taxi.z) > sq(67)) continue;

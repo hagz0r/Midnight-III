@@ -104,6 +104,7 @@
         <h1>MIDNIGHT</h1>
         <div id="destination"></div>
         <p id="result"></p>
+        <button id="practice">Дрифт-площадка</button>
         <button id="showAtlas">Карта города · Tab</button>
         <button id="openDirector">Камера и эффекты · Арт-директор</button>
         <div class="sub">Переехать в район</div>
@@ -413,7 +414,7 @@
       </section>
       <canvas width="1200" height="1200" id="atlas"></canvas>
       <section>
-        <span>Север ↑　 Светлые улицы освещены лучше</span>
+        <span id="atlasLegend">Север ↑　 Светлые улицы освещены лучше</span>
         <button id="zoomAtlas"></button>
       </section>
     </div>
@@ -477,6 +478,7 @@
     <script src="src/render/programs.js"></script>
     <script src="src/render/textures.js"></script>
     <script src="src/render/geometry.js"></script>
+    <script src="src/render/tire-tracks.js"></script>
     <script src="src/render/models.js"></script>
     <script src="src/world/district-builder.js"></script>
     <script src="src/world/city.js"></script>

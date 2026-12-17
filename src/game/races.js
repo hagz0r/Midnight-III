@@ -11,6 +11,10 @@ function createRaces({ weather, session, trip, taxi, trafficState, camera }, aud
     return [0, 2, 3, 6].includes(weather.region);
   }
   function challenge() {
+    if (session.practice) {
+      session.hint('Для заезда вернись в город через Esc');
+      return;
+    }
     if (!session.trafficOn) {
       session.hint('Для заезда включи машины в настройках');
       return;
@@ -46,7 +50,7 @@ function createRaces({ weather, session, trip, taxi, trafficState, camera }, aud
       lateral = (vert ? u : v) - axis;
     let lane = lateral >= 0 ? -2.96 : 2.96;
     let end = start + d * (weather.region === 2 && vert ? 840 : 670);
-    trafficState.rival = null;
+    trafficState.canChallenge = false;
     trafficState.parkTime = 0;
     session.race = {
       axis,

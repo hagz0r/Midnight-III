@@ -85,7 +85,7 @@ function createFares({ trip, session, taxi }, audio) {
   }
   function jobs(dt) {
     if (trip.subtitleTime <= session.time) trip.subtitle = '';
-    if (!trip.onDuty || session.race) return;
+    if (!trip.onDuty || session.race || session.practice) return;
     if (trip.leaving > 0) {
       trip.leaving = max(0, trip.leaving - dt);
       trip.doorOpen = clamp(min(4 - trip.leaving, trip.leaving - 3.03) * 4.5);
@@ -173,7 +173,7 @@ function createFares({ trip, session, taxi }, audio) {
     }
   }
   function duty() {
-    if (session.race) return;
+    if (session.race || session.practice) return;
     if (trip.riding || trip.boarding || trip.leaving) {
       words('Сначала довези пассажира', 2, false);
       return;

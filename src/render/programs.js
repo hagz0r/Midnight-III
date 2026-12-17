@@ -140,6 +140,7 @@ layout(location=1)in vec3 norm;
 layout(location=2)in vec3 tint;
 layout(location=3)in vec3 extra;
 uniform bool vehicle,ground;uniform vec4 body;uniform vec4 poseFX;
+uniform float steer;
 out vec3 wp,n,c,info;
 void main(){
 if(ground){
@@ -149,7 +150,15 @@ wp=vec3(eye.x+corner.x*640.,0.,eye.z+corner.y*640.);
 n=vec3(0.,1.,0.);c=vec3(1.);info=vec3(0.);gl_Position=project(wp);return;}
 wp=pos;n=norm;c=tint;info=extra;
 if(vehicle){
-float s=poseFX.y,d=poseFX.z;wp=pos;wp.y+=s*pos.z+d*pos.x+poseFX.x+poseFX.w;wp.x-=d*(pos.y-.42);wp.z-=s*(pos.y-.42);mat2 rot=mat2(body.w,-body.z,body.z,body.w);
+if(extra.z==29.){
+  vec3 center=vec3(-.36,1.096,.45);
+  vec3 vertical=normalize(vec3(0.,.21,.045));
+  vec2 spoke=vec2(pos.x-center.x,dot(pos-center,vertical));
+  float a=steer*1.72;
+  vec2 turn=mat2(cos(a),-sin(a),sin(a),cos(a))*spoke-spoke;
+  wp+=vec3(turn.x,0.,0.)+vertical*turn.y;
+}
+float s=poseFX.y,d=poseFX.z;wp.y+=s*wp.z+d*wp.x+poseFX.x+poseFX.w;wp.x-=d*(pos.y-.42);wp.z-=s*(pos.y-.42);mat2 rot=mat2(body.w,-body.z,body.z,body.w);
 wp.xz=rot*wp.xz+body.xy;n.xz=rot*norm.xz;
 }
 if(extra.z==7.) {
@@ -166,6 +175,8 @@ in vec3 wp,n,c,info;
 uniform int role;uniform float available;uniform vec3 lamps[10],beacons[12],neons[12];uniform sampler2D signs;
 uniform sampler2D pine;
 uniform bool depthOnly;
+uniform vec3 practice; // centre Z, figure-eight radius, distance to barrier
+uniform vec2 trafficFX; // brake lights, distance fade
 uniform vec4 flash;
 out vec4 col;
 void main(){
@@ -177,11 +188,17 @@ if(depthOnly){
   return;
 }
 vec3 worldPos=wp;
+if(trafficFX.y>0. && trafficFX.y>fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837)))))discard;
 if(kind==0 && dot(worldPos-eye,fw)>=342.)discard;
 vec3 N=normalize(n),V=normalize(eye-worldPos),base=c;
 vec2 p=worldPos.xz;
 float dist=length(worldPos-eye);
 float mist=1.-exp(-sq(dist*(.0092+weather.y*.0035+hazeFX.w*.002)*hazeFX.x));
+if(kind==28){
+  float rubber=(.36+.36*c.r)*(.74+.26*texNoise(p*14.));
+  col=vec4(.008,.009,.012,rubber*(1.-mist));
+  return;
+}
 float heatMask=0.;
 float canal=oldTown*hazeFX.x*(.52+.48*texNoise(p*.061+clock*vec2(.068,.021)));
 mist+=min(1.-mist,canal*.22*smoothstep(5.,33.,dist)*exp(-abs(worldPos.y)*.31));
@@ -220,14 +237,39 @@ float border=(1.-smoothstep(.039,.083,abs(across-6.99-ex)));
 float walk=step(8.1,crossing)*step(crossing,10.18)*step(.44,fract(across*1.15))*step(across,6.88+ex);
 vec3 paint=(vec3(1.,.69,.193)*doubleLine+vec3(.79,.808,.739)*(dashed+border))*smoothstep(10.,13.,crossing)+vec3(.53)*walk;
 float tar=.054+.064*rough+fine*.063+.028*sl;
+if(practice.z>0.){
+  vec2 pad=p-vec2(0.,practice.x);
+  float radius=practice.y;
+  vec2 loop=vec2(abs(pad.x)-radius,pad.y);
+  float arc=length(loop)-radius;
+  float outer=length(pad)-practice.z*.72;
+  float edge=practice.z-max(abs(pad.x),abs(pad.y));
+  float stripe=step(.36,fract(atan(loop.y,loop.x)*5.093));
+  float width=max(.045,fwidth(arc)*.65);
+  float guide=1.-smoothstep(.115,.115+width,abs(arc));
+  float shoulder=1.-smoothstep(.09,.09+width,abs(abs(arc)-6.));
+  shoulder*=smoothstep(4.,13.,abs(pad.x));
+  float line=min(abs(outer),abs(edge-3.));
+  float runway=1.-smoothstep(.07,.07+width,abs(abs(pad.x)-3.4));
+  runway*=smoothstep(14.,21.,abs(pad.y))*(1.-smoothstep(64.,72.,abs(pad.y)));
+  float start=step(abs(pad.y+54.),1.)*step(abs(pad.x),3.4)*mod(floor(pad.x*2.)+floor(pad.y*2.),2.);
+  float rail=1.-smoothstep(.13,.13+width,line);
+  paint=vec3(1.45,.82,.16)*(guide*stripe+rail)+vec3(.97,.98,.91)*(shoulder+runway+start);
+  float scuff=exp(-sq(arc*.23))+exp(-sq(outer*.21));
+  tar=(.188+.082*rough+fine*.061)*(1.-scuff*(.27+.14*sin(arc*6.+rough*2.)));
+  road=1.;
+  slush=1.-scuff;
+  detail=1.-smoothstep(58.,145.,dist);
+}
 vec3 asphalt=vec3(tar)*vec3(.89,.94,.93)+paint*clamp(.18+rough*1.31+fine,.05,1.)*detail*(1.-oldTown);
 vec2 stone=city*vec2(3.23,5.12);stone.x+=floor(stone.y)*.5;
 vec2 tile=abs(fract(stone)-.5);
-float pave=oldTown*detail;
+float pave=practice.z>0.?0.:oldTown*detail;
 float joint=smoothstep(.364,.5,max(tile.x,tile.y));
 asphalt=mix(asphalt,vec3(.96,.93,.86)*(.36+.123*texNoise(floor(stone)+.5)+fine*.122-.135*joint),pave);
 float frost=.68+.31*rough+.143*fine;
 asphalt=mix(asphalt,asphalt*.68+vec3(.61,.68,.7)*(.18+.62*slush+.4*fringe),ice);
+if(practice.z>0.)asphalt+=paint*detail*(.55+oldTown+.48*ice);
 vec3 sidewalk=vec3(.29+.099*rough+.076*fine)*(.76+.24*step(.023,min(fract(p.x),fract(p.y))));
 base=mix(mix(sidewalk,vec3(frost),ice),asphalt,road);
 wet=road*(.16+.86*hazeFX.y+.6*hk+.14*ice+.12*oldTown)*(.61+.41*rough);
@@ -280,6 +322,11 @@ if(quiet){win*=.124;base*=.66;}
 float sun=max(0.,dot(N,normalize(vec3(-.61,.52,.47))));
 vec3 moon=mix(vec3(.157,.171,.177),vec3(.68,.714,.76),day);
 vec3 color=base*moon*(.47+.52*max(0.,N.y)+sun*(.44-.31*oldTown))+win;
+if(practice.z>0. && roadway){
+  vec2 groundUV=p-vec2(0.,practice.x);
+  float flood=.37+.12*cos(groundUV.x*.083)*cos(groundUV.y*.083);
+  color+=base*flood*(1.-day)*mix(vec3(1.,.79,.56),vec3(.39,.89,.98),hk);
+}
 color+=base*climateFX.w*vec3(.31,.16,.034)*sun;
 if(kind==2||kind==3){
 vec3 R=reflect(-V,N);
@@ -355,7 +402,8 @@ if(kind==4||kind==20) {
   color=mix(color,marquee*max(color.r,max(color.g,color.b)),vegas*.88);
 }
 if(role==2)color+=base*.43;
-if(kind==5)color=c*(1.+(role==1?fx.y:0.)*1.33);
+if(kind==5)color=c*(1.+(role==1?fx.y:trafficFX.x)*1.33);
+if(kind==29)color+=base*.41;
 if(kind==6)color=c*(.15+.85*(role==1?fx.x:1.));
 if(kind==8)color=c*(.13+fx.y);
 if(kind==9)color=c*(.06+fx.z);

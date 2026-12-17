@@ -37,7 +37,8 @@ function bindControls(
         localStorage.setItem('midnight.' + key, String(input.checked));
       } catch {}
       if (!session.trafficOn) {
-        session.race = trafficState.rival = null;
+        session.race = null;
+        trafficState.canChallenge = false;
         trafficState.yieldingCars.clear();
         trafficState.parkTime = 0;
         session.actionUntil = 0;
@@ -46,9 +47,9 @@ function bindControls(
         taxi.nitro = 1;
         taxi.nitroCooldown = 0;
       }
-      trafficState.ready = false;
     };
   }
+  $('practice').onclick = () => recover(weather.region, !session.practice);
   $('flyover').onclick = () => {
     recover(2);
     taxi.z = 2 * span + 37;
@@ -74,14 +75,12 @@ function bindControls(
   };
   $('bypass').onclick = () => {
     recover(weather.region);
-    taxi.z += 46 + 512 - 4.97;
+    taxi.z = weather.region * span + 512 - 1.67;
     taxi.x = warp(taxi.z) + 128 * Math.round((taxi.x - warp(taxi.z)) / 128);
     taxi.yaw = taxi.heading = camera.camYaw = PI * 0.5;
     climate();
     session.hint(
-      session.trafficOn
-        ? 'Обходная    /    Чистые обгоны заряжают нитро'
-        : 'Обходная    /    Свободная дорога',
+      session.trafficOn ? 'Обходная    /    Левая полоса для обгона' : 'Обходная    /    Свободная дорога',
       4,
     );
   };
@@ -98,7 +97,10 @@ function bindControls(
     nextDJ();
   };
   $('volume').onclick = mute;
-  $('reset').onclick = () => recover();
+  function restart() {
+    recover(weather.region, !!session.practice);
+  }
+  $('reset').onclick = restart;
   $('sfx').oninput = $('music').oninput = () => {
     audioLevels();
     musicLevel();
@@ -159,7 +161,7 @@ function bindControls(
       return;
     }
     if (k === 'KeyU') {
-      recover();
+      restart();
       return;
     }
     if (session.paused) {
@@ -175,7 +177,7 @@ function bindControls(
       run();
       playFX('horn', 0.48, 1, 0, 0.37);
       playFX('horn', 0.108, 0.818, 0.011, 0.316, -0.09, 1600);
-      if (session.time - tap < 0.52 && trafficState.rival && !session.race) {
+      if (session.time - tap < 0.52 && trafficState.canChallenge && !session.race) {
         challenge();
         tap = -2;
       } else tap = session.time;

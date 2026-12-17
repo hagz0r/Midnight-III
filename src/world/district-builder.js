@@ -324,18 +324,57 @@ function createDistrictBuilder(geometry) {
     box(X, 6.59, Z, 19.47, 0.37, 0.54, metal);
     box(X, 7.37, Z, 1.36, 1.49, 0.47, black);
   }
-  function district(i, j) {
-    let r = rng(72363 + Math.imul(i, 678671) + Math.imul(j, 100077)),
-      X = i * 128,
-      Z = j * 128,
-      D = world(i, j),
-      center = offset(j) === 0 && offset(i) <= 2;
+  function beginTile() {
     lights = [];
     poles = [];
     crowds = [];
     lamps = [];
     actors = [];
     fixtures = [];
+  }
+  function practiceTile({ region, z, halfSize }) {
+    beginTile();
+    const random = rng(region + 897);
+    const accent = [amber, cream, jade, lemon, blue, cream, rose, lemon][region];
+    const walls = [];
+    for (const side of [-1, 1]) {
+      for (const dir of [0, 1]) {
+        const angle = dir ? (side > 0 ? PI : 0) : (-side * PI) / 2;
+        const point = (t, d) => (dir ? [t, z + side * d] : [side * d, z + t]);
+        const [x, b] = point(0, halfSize + 0.4);
+        walls.push({ x, z: b, r: angle, hw: halfSize + 1, hl: 0.4 });
+        box(x, 0.51, b, halfSize * 2 + 1, 1.02, 0.8, metal, 1, angle);
+        for (let t = -halfSize + 4; t < halfSize; t += 8) {
+          const [a, c] = point(t, halfSize - 0.02);
+          box(a, 0.8, c, 5.85, 0.17, 0.06, accent, 4, angle);
+        }
+        for (let t = -112; t <= 112; t += 32) {
+          lamp(...point(t, halfSize + 2), angle);
+          if ((t + 112) % 64 === 0) {
+            const [px, pz] = point(t, halfSize + 1);
+            pole([px, 0, pz], [px, 17, pz], 0.23, metal, 1, 0.13);
+            box(px, 16, pz, 6, 2.4, 0.8, black, 1, angle);
+            for (const k of [-2, 0, 2]) {
+              const [lx, lz] = point(t + k, halfSize + 0.52);
+              box(lx, 16, lz, 1.72, 1.96, 0.21, cream, 4, angle);
+              lights.push([lx, 16, lz, 1, 0.86, 0.67, 6, 5, 1]);
+            }
+          }
+          const [a, c] = point(t, halfSize + 9 + random() * 6);
+          block(a, c, dir, side, random, region, floor(random() * 8), false, false);
+          block(a + (dir ? 12.8 : 0), c + (dir ? 0 : 12.8), dir, side, random, region, 1, true, false);
+        }
+      }
+    }
+    return { fixtures: walls, mesh: mesh(), lights, poles, crowds, X: 0, Z: z, lamps, actors };
+  }
+  function district(i, j) {
+    let r = rng(72363 + Math.imul(i, 678671) + Math.imul(j, 100077)),
+      X = i * 128,
+      Z = j * 128,
+      D = world(i, j),
+      center = offset(j) === 0 && offset(i) <= 2;
+    beginTile();
     let highway = D === 2 && offset(i) === 0 && localZ(Z) >= 128 && localZ(Z) <= 640;
     let beach = D === 3 && offset(i) % 3 === 0;
     if (highway) bridge(X, Z);
@@ -360,8 +399,10 @@ function createDistrictBuilder(geometry) {
           }
           continue;
         }
+        const bank = D === 1 && s === -1 && dir === 0 && offset(i) % 3 === 0;
+        const waterfront = bank || (beach && !dir && s === -1);
         for (let t of [-47, -25, 25, 47]) {
-          let [a, _, c] = pos(t, 8.48);
+          let [a, _, c] = pos(t, waterfront ? 8.48 : 10.36);
           if (!dark || t === 25 * s) lamp(a, c, dir ? (s > 0 ? PI : 0) : (-s * PI) / 2);
           if (D == 3 && !dir) palm(...[a + s * 1.96, c + 5], r);
           if (D == 5 || D == 4) {
@@ -402,7 +443,6 @@ function createDistrictBuilder(geometry) {
             }
             continue;
           }
-          let bank = D == 1 && s == -1 && dir == 0 && offset(i) % 3 === 0;
           if (bank) {
             for (let t = 11; t < 64; t += 3) {
               quad(
@@ -828,5 +868,5 @@ function createDistrictBuilder(geometry) {
       shadow(...[P(-3, 0, 3)[0], P(-3, 0, 3)[2], 8.6, 8.6]);
     }
   }
-  return { district };
+  return { district, practiceTile };
 }

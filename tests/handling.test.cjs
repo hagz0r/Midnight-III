@@ -18,6 +18,8 @@ for (const file of [
   'world/roads',
   'core/state',
   'game/driving',
+  'game/traffic',
+  'game/races',
 ]) {
   const filename = path.join(__dirname, '../src', file + '.js');
   vm.runInContext(fs.readFileSync(filename, 'utf8'), context, { filename });
@@ -74,6 +76,32 @@ test('a short steering input moves the nose promptly and releases without starti
   assert.ok(car.yaw > 0.9 && car.yaw < 1.4);
   drive(car, 0.45, { throttle: 1 }, wet);
   assert.ok(Math.abs(car.yawRate) < 0.08 && car.drift === 0);
+});
+
+test('a keyboard nudge trims the course without carrying on into a full turn', () => {
+  for (const turn of [-1, 1]) {
+    const car = createVehicle();
+    car.speed = 18;
+    drive(car, 0.125, { turn, throttle: 1 }, wet);
+    drive(car, 0.5, { throttle: 1 }, wet);
+    const degrees = (turn * car.heading * 180) / Math.PI;
+    assert.ok(degrees > 1 && degrees < 4);
+    assert.ok(Math.abs(car.yawRate) < 0.01);
+  }
+});
+
+test('a brief handbrake tap sustains a wide powered drift at city speeds across surfaces', () => {
+  for (const surface of [wet, dry, { ...dry, ice: 1 }]) {
+    const car = createVehicle();
+    car.speed = 20;
+    drive(car, 0.125, { throttle: 1, turn: 1, handbrake: true }, surface);
+    drive(car, 5, { throttle: 1, turn: 1 }, surface);
+    assert.ok(car.speed > 16 && car.speed < 25);
+    assert.ok(car.yaw - car.heading > 0.3 && car.yaw - car.heading < 0.55);
+    assert.ok(car.speed / car.yawRate > 20);
+    drive(car, 1, { throttle: 1 }, surface);
+    assert.ok(Math.abs(car.yaw - car.heading) < 0.02);
+  }
 });
 
 function driveStraight(z, yaw, offset, viaduct, dt) {
@@ -138,4 +166,158 @@ test('a collision breaks the chain and glancing contact preserves tangential spe
   assert.equal(resolveContact(car, -1, 0), 0);
   assert.equal(drift.update(1 / 120, car, false), 0);
   assert.equal(drift.active, false);
+});
+
+function trafficSimulation() {
+  const state = context.createGameState();
+  state.session.running = true;
+  const audio = { playFX() {} };
+  const rewards = {
+    passBonus() {},
+    cancelDrift() {},
+    dent() {
+      assert.fail('unexpected impact');
+    },
+  };
+  const races = context.createRaces(state, audio, {}, rewards);
+  const { traffic } = context.createTraffic(state, audio, races, rewards);
+  function tick() {
+    state.session.time += 1 / 30;
+    traffic(1 / 30);
+  }
+  return { ...state, tick, races };
+}
+
+test('stopping only offers a race, and enabling traffic never materializes a car nearby', () => {
+  const { taxi, session, trafficState, races, tick } = trafficSimulation();
+  Object.assign(taxi, { x: -46, z: -5.35, yaw: Math.PI / 2, heading: Math.PI / 2 });
+  for (let i = 0; i < 30; i++) tick();
+  assert.equal(trafficState.canChallenge, true);
+  assert.equal(
+    trafficState.cars.some((car) => car[3] === 5),
+    false,
+  );
+  session.trafficOn = false;
+  tick();
+  assert.equal(trafficState.yieldingCars.size, 0);
+  session.trafficOn = true;
+  tick();
+  assert.ok(trafficState.yieldingCars.size > 0);
+  assert.equal(trafficState.cars.length, 0);
+  races.challenge();
+  tick();
+  assert.equal(trafficState.cars.filter((car) => car[3] === 5).length, 1);
+});
+
+test('expressway traffic enters beyond view, holds its lanes and leaves passing space', () => {
+  const { taxi, trafficState, tick } = trafficSimulation();
+  Object.assign(taxi, { z: 512 - 1.67, yaw: Math.PI / 2, heading: Math.PI / 2, speed: 42 });
+  const seen = new Map();
+  let visible = 0;
+  for (let i = 0; i < 450; i++) {
+    taxi.x += taxi.speed / 30;
+    tick();
+    visible = Math.max(visible, trafficState.cars.length);
+    for (const car of trafficState.yieldingCars.values()) {
+      const last = seen.get(car);
+      if (!last) {
+        assert.ok(Math.hypot(car.x - taxi.x, car.z - taxi.z) > 166);
+      } else {
+        assert.equal(car.lane, last.lane);
+        assert.ok((car.pos - last.pos) * car.side >= 0);
+        assert.ok(Math.hypot(car.x - last.x, car.z - last.z) < 1);
+      }
+      if (car.dir && car.line === 4) assert.ok(Math.abs(car.z - 512) > 3.34);
+      seen.set(car, { x: car.x, z: car.z, pos: car.pos, lane: car.lane });
+    }
+  }
+  assert.ok(visible > 0);
+});
+
+test('a driver waiting on green lets the player cross before pulling out', () => {
+  const { taxi, trafficState, tick } = trafficSimulation();
+  Object.assign(taxi, { x: -80, z: -5, yaw: Math.PI / 2, heading: Math.PI / 2, speed: 20 });
+  const car = {
+    pos: -13,
+    x: roads.warp(-13) + 1.88,
+    z: -13,
+    r: roads.slope(-13),
+    h: 0,
+    dir: 0,
+    side: 1,
+    line: 0,
+    lane: 1.88,
+    prefix: '0_0_1_0',
+    trait: 0.1,
+    id: 1,
+    v: 0,
+    pace: 12,
+  };
+  trafficState.yieldingCars.set('waiting', car);
+  for (let i = 0; i < 120; i++) {
+    taxi.x += taxi.speed / 30;
+    tick();
+    assert.equal(car.pos, -13);
+  }
+  for (let i = 0; i < 60; i++) {
+    taxi.x += taxi.speed / 30;
+    tick();
+  }
+  assert.ok(car.v > 2);
+});
+
+test('a slower car holds its line when approached from behind and keeps moving onto the bridge', () => {
+  const { taxi, trafficState, tick } = trafficSimulation();
+  const z = roads.span * 2 + 46;
+  const car = {
+    pos: z,
+    x: roads.warp(z) + 1.88,
+    z,
+    r: roads.slope(z),
+    h: 0,
+    dir: 0,
+    side: 1,
+    line: 0,
+    lane: 1.88,
+    prefix: '0_0_1_0',
+    trait: 0.1,
+    id: 1,
+    v: 12,
+    pace: 12,
+  };
+  trafficState.yieldingCars.set('leader', car);
+  Object.assign(taxi, {
+    x: car.x - 16 * Math.sin(car.r),
+    z: z - 16 * Math.cos(car.r),
+    yaw: car.r,
+    heading: car.r,
+    speed: 22,
+  });
+  for (let i = 0; i < 120; i++) {
+    tick();
+    assert.equal(trafficState.yieldingCars.get('leader'), car);
+    assert.ok(Math.abs(car.x - roads.warp(car.z) - 1.88) < 1e-6);
+  }
+  assert.ok(car.h > 0);
+  assert.ok(car.v > 10);
+});
+
+test('practice suppresses traffic and ignores the roads and viaduct under the pad', () => {
+  const state = trafficSimulation();
+  const { taxi, session, trafficState, tick } = state;
+  tick();
+  session.practice = roads.driftPark(2);
+  Object.assign(taxi, { x: 0, z: session.practice.z + 60, speed: 20 });
+  session.down.KeyW = 1;
+  const driving = context.createDriving(state, { playFX() {} }, {}, { near: [] });
+  for (let i = 0; i < 45; i++) {
+    driving.update(1 / 30);
+    tick();
+  }
+  assert.equal(session.trafficOn, true);
+  assert.equal(trafficState.yieldingCars.size, 0);
+  assert.equal(trafficState.canChallenge, false);
+  assert.equal(taxi.viaduct, null);
+  assert.equal(taxi.elevation, 0);
+  assert.ok(taxi.z > session.practice.z + 90);
 });

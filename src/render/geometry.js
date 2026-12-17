@@ -35,19 +35,20 @@ function createGeometry(gl) {
     for (let i = 0; i < count; i++)
       quad(ring(a, r, i), ring(a, r, i + 1), ring(b, r2, i + 1), ring(b, r2, i), t, k);
   }
-  function mesh(dynamic = false) {
+  function mesh(capacity = 0) {
     let vao = gl.createVertexArray(),
       vbo = gl.createBuffer();
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
     let n = buf.length / 12;
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(buf), dynamic ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
+    if (capacity) gl.bufferData(gl.ARRAY_BUFFER, capacity * 48, gl.DYNAMIC_DRAW);
+    else gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(buf), gl.STATIC_DRAW);
     for (let i = 0; i < 4; i++) {
       gl.enableVertexAttribArray(i);
       gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 48, 12 * i);
     }
     buf.length = 0;
-    return {
+    const result = {
       draw() {
         gl.bindVertexArray(vao);
         gl.drawArrays(gl.TRIANGLES, 0, n);
@@ -57,6 +58,22 @@ function createGeometry(gl) {
         gl.deleteBuffer(vbo);
       },
     };
+    if (capacity) {
+      let cursor = 0;
+      result.clear = () => {
+        n = cursor = 0;
+      };
+      // Append equal-sized groups of triangles, replacing the oldest group when full.
+      result.append = () => {
+        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+        gl.bufferSubData(gl.ARRAY_BUFFER, cursor * 48, new Float32Array(buf));
+        cursor += buf.length / 12;
+        n = Math.max(n, cursor);
+        if (cursor === capacity) cursor = 0;
+        buf.length = 0;
+      };
+    }
+    return result;
   }
   function label(a, b, c, d, t, id, vertical = false, kind = 20) {
     for (let i of [0, 1, 2, 0, 2, 3]) {

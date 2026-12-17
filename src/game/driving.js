@@ -76,9 +76,25 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
     const closing = resolveContact(taxi, nx, nz);
     if (closing > 2.5) dent(closing, nx, nz);
   }
+  function moveOnGround(nx, nz) {
+    for (const tile of near) {
+      if (!session.practice && (abs(tile.Z - nz) > 79 || abs(tile.X + warp(nz) - nx) > 91)) continue;
+      for (const ob of tile.fixtures) {
+        const hit = penetration({ x: nx, z: nz, r: taxi.yaw }, ob);
+        if (!hit) continue;
+        const [push, i, j] = hit;
+        nx += push * i;
+        nz += push * j;
+        hitBarrier(i, j);
+      }
+    }
+    taxi.x = nx;
+    taxi.z = nz;
+  }
   function moveCar(dt) {
     let nx = taxi.x + sin(taxi.heading) * taxi.speed * dt,
       nz = taxi.z + cos(taxi.heading) * taxi.speed * dt;
+    if (session.practice) return moveOnGround(nx, nz);
     let dx = delta(nx - warp(nz)),
       dz = delta(nz);
     let extX = avenue(Math.round((nx - warp(nz)) / 128)),
@@ -120,23 +136,13 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
         taxi.curbTimer = session.time;
         taxi.pitchV += rise > taxi.curbLevel ? 0.41 : -0.25;
         taxi.leanV += taxi.steer * 0.76;
-        taxi.speed *= 0.932;
+        taxi.speed *= 0.978;
         playFX('door', 0.113, 0.69, 0, 0.19);
       }
       taxi.curbLevel = rise;
       taxi.elevation = (0.151 + 0.108 * weather.icyRoad) * rise;
       taxi.speed *= exp(-rise * 0.123 * dt);
-      for (let tile of near) {
-        if (abs(tile.Z - nz) > 79 || abs(tile.X + warp(nz) - nx) > 91) continue;
-        for (let ob of tile.fixtures) {
-          let hit = penetration({ x: nx, z: nz, r: taxi.yaw }, ob);
-          if (!hit) continue;
-          const [push, i, j] = hit;
-          nx += push * i;
-          nz += push * j;
-          hitBarrier(i, j);
-        }
-      }
+      return moveOnGround(nx, nz);
     }
     taxi.x = nx;
     taxi.z = nz;

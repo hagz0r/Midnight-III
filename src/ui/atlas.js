@@ -1,5 +1,63 @@
 'use strict';
 
+function drawPracticeMap(g, park, taxi, mini) {
+  const { halfSize, radius, z } = park;
+  const size = g.canvas.width;
+  const scale = (size * (mini ? 0.53 : 0.445)) / halfSize;
+  g.save();
+  g.clearRect(0, 0, size, size);
+  g.translate(size / 2, size / 2);
+  if (mini) {
+    g.beginPath();
+    g.arc(0, 0, size / 2 - 3, 0, GameMath.TAU);
+    g.lineWidth = 3;
+    g.strokeStyle = '#efd19e9c';
+    g.stroke();
+    g.clip();
+  }
+  g.fillStyle = '#10110ff0';
+  g.fillRect(-size / 2, -size / 2, size, size);
+  g.save();
+  if (mini) g.rotate(-taxi.yaw);
+  g.scale(scale, scale);
+  if (mini) g.translate(-taxi.x, taxi.z - z);
+  g.fillStyle = '#343435';
+  g.strokeStyle = '#d7c098';
+  g.lineWidth = 1.7;
+  g.fillRect(-halfSize, -halfSize, halfSize * 2, halfSize * 2);
+  g.strokeRect(-halfSize, -halfSize, halfSize * 2, halfSize * 2);
+  for (const x of [0, -radius, radius]) {
+    g.beginPath();
+    g.arc(x, 0, x ? radius : halfSize * 0.72, 0, GameMath.TAU);
+    g.strokeStyle = '#625f58';
+    g.lineWidth = 12;
+    g.stroke();
+    g.strokeStyle = '#ffc465';
+    g.lineWidth = 1.4;
+    g.stroke();
+  }
+  g.fillStyle = '#fff9de';
+  g.fillRect(-4, 53, 8, 2);
+  g.restore();
+  if (!mini) {
+    g.translate(taxi.x * scale, (z - taxi.z) * scale);
+    g.rotate(taxi.yaw);
+    g.scale(1.7, 1.7);
+  }
+  g.beginPath();
+  g.moveTo(0, -16);
+  g.lineTo(-11, 12);
+  g.lineTo(0, 8);
+  g.lineTo(11, 12);
+  g.closePath();
+  g.lineWidth = 4;
+  g.strokeStyle = '#15120a';
+  g.stroke();
+  g.fillStyle = '#fff9de';
+  g.fill();
+  g.restore();
+}
+
 function createAtlas({ taxi, session, trip, weather }, fares, races, togglePause) {
   const { warp, span, districtNo, dimRoad, fork } = Roads;
   const { names } = Districts;
@@ -10,6 +68,14 @@ function createAtlas({ taxi, session, trip, weather }, fares, races, togglePause
     mapFromPause = false;
   function cityChart() {
     const g = $('atlas').getContext('2d');
+    $('zoomAtlas').hidden = Boolean(session.practice);
+    $('atlasLegend').textContent = session.practice
+      ? 'Радиус кругов ' + session.practice.radius + ' м　 ·　 U  На старт'
+      : 'Север ↑　 Светлые улицы освещены лучше';
+    if (session.practice) {
+      $('atlasInfo').textContent = 'Дрифт-площадка  /  ' + names[weather.region];
+      return drawPracticeMap(g, session.practice, taxi, false);
+    }
     let a = taxi.x - warp(taxi.z),
       b = taxi.z,
       scale = wideMap ? 1200 / (3 * span) : 1200 / 2048;
@@ -136,6 +202,7 @@ function createAtlas({ taxi, session, trip, weather }, fares, races, togglePause
   $('map').title = 'Карта · Tab';
   $('map').onclick = $('showAtlas').onclick = $('closeAtlas').onclick = chart;
   $('zoomAtlas').onclick = $('atlas').onclick = () => {
+    if (session.practice) return;
     wideMap = !wideMap;
     cityChart();
   };

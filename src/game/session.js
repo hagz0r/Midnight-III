@@ -9,15 +9,25 @@ function createLifecycle(
   particles,
   driving,
 ) {
-  const { span, warp, slope } = Roads;
+  const { span, warp, slope, driftPark } = Roads;
   const { resetJob } = fares;
   const { startAudio, words, regional } = audio;
   const { names, hours } = Districts;
 
   function spawn(index = 0) {
-    taxi.z = -46 + index * span;
-    taxi.x = warp(taxi.z) + 5.22;
-    taxi.yaw = slope(taxi.z);
+    if (session.practice) {
+      taxi.z = session.practice.z - 64;
+      taxi.x = taxi.yaw = 0;
+    } else if (index === 2) {
+      taxi.z = index * span - 46;
+      taxi.x = warp(taxi.z) + 3.7;
+      taxi.yaw = slope(taxi.z);
+    } else {
+      // Start on the straight outer lane with room to accelerate before the first turn.
+      taxi.z = index * span - 5.35;
+      taxi.x = warp(taxi.z) - 46;
+      taxi.yaw = Math.PI / 2;
+    }
     camera.camYaw = taxi.yaw;
     camera.cut = true;
     session.events.length = 0;
@@ -38,7 +48,7 @@ function createLifecycle(
       $('start').hidden = true;
       $('splash').hidden = true;
       startAudio();
-      session.hint('R  Сигнал     /     B  Камера     /     Esc  Меню', 5);
+      session.hint('C  Камера     /     Esc  Меню и дрифт-площадка', 5);
       if (!trip.onDuty) words('Свободная поездка', 2, false);
     } else audio.resume();
   }
@@ -52,28 +62,39 @@ function createLifecycle(
     if (session.paused) {
       $('result').textContent =
         trip.rides + ' поездок   ·   $' + trip.earned.toFixed(2) + '   ·   Дрифт ' + bonus.driftPoints;
-      $('pick').disabled = trip.riding || trip.boarding > 0;
+      const practice = Boolean(session.practice);
+      $('practice').textContent = practice ? 'Вернуться в город' : 'Дрифт-площадка';
+      $('practice').disabled = trip.riding || trip.boarding > 0 || trip.leaving > 0 || !!session.race;
+      if ($('practice').disabled)
+        $('practice').textContent = session.race
+          ? 'Дрифт-площадка · Заверши заезд'
+          : 'Дрифт-площадка · Высади пассажира';
+      $('reset').textContent = practice ? 'На старт площадки · U' : 'В начало района · U';
+      $('showAtlas').textContent = practice ? 'Схема площадки · Tab' : 'Карта города · Tab';
+      $('sprint').disabled = $('trafficOn').disabled = practice;
+      $('pick').disabled = practice || trip.riding || trip.boarding > 0;
       $('pick').textContent = trip.onDuty ? 'Завершить приём заказов' : 'Принимать заказы';
       $('destination').textContent = names[weather.region] + '  /  ' + hours[weather.region];
     }
     audio.setPaused(session.paused);
   }
-  function recover(n = weather.region) {
+  function recover(n = weather.region, practice = false) {
+    session.practice = practice ? driftPark(n) : null;
     driving.resetDrive();
     rewards.resetRewards();
     session.race = null;
     session.actionUntil = 0;
-    trafficState.ready = false;
     spawn(n);
     trafficState.yieldingCars.clear();
-    trafficState.rival = null;
+    trafficState.canChallenge = false;
     trafficState.parkTime = 0;
     regional(true);
     particles.resetParticles();
     if (session.paused) togglePause();
     run();
     if (!trip.onDuty) trip.target = null;
-    if (n === 2) session.hint('Мост Коулун   /   114 м прямо, по центральным полосам', 5);
+    if (practice) session.hint('На 60–80 км/ч держи газ и поворот, коротко нажми пробел', 5);
+    else if (n === 2) session.hint('Мост Коулун   /   114 м прямо, по центральным полосам', 5);
   }
   return { run, recover, togglePause };
 }

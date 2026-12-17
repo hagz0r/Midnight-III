@@ -299,7 +299,7 @@ function createParticles(
       for (let l of t.lights) {
         let dx = l[0] - eye[0],
           dz = l[2] - eye[2];
-        if (dx * dx + dz * dz > 19000) continue;
+        if (dx * dx + dz * dz > (session.practice ? 52000 : 19000)) continue;
         glow(
           l[0],
           l[1],
@@ -318,7 +318,7 @@ function createParticles(
           glow(l[0], l[1] - 0.16, l[2], 0.42 * flare, 0.252 * flare, 0.128 * flare, 3.66, 0.114);
         }
       }
-    if (trip.onDuty && !trip.riding && (camera.mode !== 3 || camera.shooting))
+    if (!session.practice && trip.onDuty && !trip.riding && (camera.mode !== 3 || camera.shooting))
       local(0, 1.936, -0.52, 0.348, 0.177, 0.018, 1.05, 0.44, 0);
     atmosphere(eye);
     for (let t of near)

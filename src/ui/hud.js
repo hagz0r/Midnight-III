@@ -26,9 +26,9 @@ function createDashboard(
         : taxi.viaduct !== null && local > 124 && local < 204
           ? '↖   ВЫБЕРИ ВЕТКУ   ↗'
           : '';
-    let invite = !session.race && !!trafficState.rival;
+    let invite = trafficState.canChallenge && !note;
     if (a?.duel && local > 98 && local < 204) note = 'Выбери любую ветку  ·  Встретимся у съезда';
-    if (invite) note = 'Рядом соперник   ·   R  R   —   вызвать на заезд';
+    if (invite) note = 'R  R   ·   Вызвать соперника';
     $('prompt').style.top = invite ? 'auto' : '16vh';
     $('prompt').style.bottom = invite ? '16vh' : 'auto';
     $('prompt').hidden = !note;
@@ -64,6 +64,15 @@ function createDashboard(
     $('charge').style.transform = 'scaleX(' + taxi.nitro + ')';
     $('district').textContent = names[weather.region];
     $('time').textContent = hours[weather.region] + '  /  $' + trip.earned.toFixed(2);
+    if (session.practice) {
+      const slip = Math.round(abs(taxi.yaw - taxi.heading) * 180 / Math.PI);
+      $('state').textContent = 'ДРИФТ';
+      $('state').style.opacity = 1;
+      $('notice').textContent = slip + '°  ·  Банк ' + bonus.driftPoints;
+      $('address').textContent = 'U  ·  На старт';
+      $('caption').hidden = true;
+      return drawPracticeMap(g, session.practice, taxi, true);
+    }
     $('state').textContent =
       trip.riding && trip.guest === 5 && session.time - trip.seatAt < 8
         ? 'ПАССАЖИРОВ  2'

@@ -71,7 +71,13 @@ function createModels({ session }, geometry) {
         1.096 + Math.cos(angle) * 0.21,
         0.45 + Math.cos(angle) * 0.045,
       ];
-      for (let i = 0; i < 32; i++) pole(rim((i * PI) / 16), rim(((i + 1) * PI) / 16), 0.017, black);
+      for (let i = 0; i < 32; i++) {
+        const band = i === 0 || i === 31;
+        pole(rim((i * PI) / 16), rim(((i + 1) * PI) / 16), 0.017, band ? gold : black, 29);
+      }
+      const hub = [-0.36, 1.096, 0.45];
+      for (const angle of [-1.34, 1.34, PI]) pole(hub, rim(angle), 0.021, metal, 29);
+      box(...hub, 0.133, 0.085, 0.067, black, 29);
       return mesh();
     }
     const roof = [

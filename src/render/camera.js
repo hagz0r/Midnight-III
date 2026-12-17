@@ -121,8 +121,10 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
     impact(dt, profile, options);
     camera.roll = clamp(camera.roll, -6 * degrees, 6 * degrees);
 
-    const aim = lerp(taxi.yaw, taxi.heading, driver ? 0 : 0.4 * drift);
-    camera.camYaw = lerp(camera.camYaw, aim, 1 - exp(-dt * (driver ? 25 : 10 - 3.2 * drift)));
+    // Keep the exit of a bend in view using the car's rotation and actual travel direction.
+    const lead = spring('lookAhead', lateral * (driver ? 0.07 : 0.14), 14, dt) * inertia;
+    const aim = lerp(taxi.yaw, taxi.heading, (driver ? 0.28 : 0.68) * drift) + lead;
+    camera.camYaw = lerp(camera.camYaw, aim, 1 - exp(-dt * (driver ? 28 : 13 - 3 * drift)));
     if (!camera.drag) {
       const look = ((session.down.KeyE || 0) - (session.down.KeyQ || 0)) * 1.51;
       camera.view = lerp(camera.view, look, 1 - exp(-dt * 7.5));

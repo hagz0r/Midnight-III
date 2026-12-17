@@ -48,6 +48,9 @@ const Roads = (() => {
     return Math.atan(arch(localZ(t + 0.5)) - arch(localZ(t - 0.5)));
   }
   const snapRoad = (v) => 128 * Math.round(v / 128);
+  function driftPark(region) {
+    return { region, z: region * span, halfSize: 128, radius: 30 };
+  }
   function slope(z) {
     return Math.atan((warp(z + 0.1) - warp(z - 0.1)) * 5);
   }
@@ -70,5 +73,6 @@ const Roads = (() => {
     incline,
     slope,
     snapRoad,
+    driftPark,
   };
 })();

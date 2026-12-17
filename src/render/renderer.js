@@ -154,14 +154,17 @@ function createRenderer(
         loc(solid, 'neons[0]'),
         choices.flatMap((v) => v[1]),
       );
-      gl.uniform1f(loc(solid, 'available'), trip.onDuty && !trip.riding ? 1 : 0);
+      const park = session.practice;
+      gl.uniform3f(loc(solid, 'practice'), park?.z ?? 0, park?.radius ?? 0, park?.halfSize ?? 0);
+      gl.uniform1f(loc(solid, 'steer'), taxi.steer);
+      gl.uniform1f(loc(solid, 'available'), !park && trip.onDuty && !trip.riding ? 1 : 0);
       gl.uniform1i(loc(solid, 'signs'), 2);
       gl.uniform1i(loc(solid, 'role'), 0);
 
       gl.uniform1i(loc(solid, 'pine'), 1);
       gl.uniform4fv(loc(solid, 'flash'), particles.flash);
       gl.uniform1i(loc(solid, 'vehicle'), 0);
-      const visible = near.filter((t) => (t.X - eye[0]) * ox + (t.Z - eye[2]) * oz > -91);
+      const visible = near.filter((t) => park || (t.X - eye[0]) * ox + (t.Z - eye[2]) * oz > -91);
       const distance = (t) => sq(t.X - eye[0]) + sq(t.Z - eye[2]);
       visible.sort((a, b) => distance(a) - distance(b));
       // Occlude hidden streets before running the expensive material and light loops.

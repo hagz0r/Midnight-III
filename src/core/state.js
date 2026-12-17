@@ -8,6 +8,7 @@ function createGameState() {
     hidden: false,
     down: {},
     race: null,
+    practice: null,
     actionText: '',
     actionUntil: 0,
     events: [],
@@ -117,9 +118,8 @@ function createGameState() {
       sayAt: 0,
     },
     trafficState: {
-      ready: false,
       yieldingCars: new Map(),
-      rival: null,
+      canChallenge: false,
       parkTime: 0,
       cars: [],
       flow: [],

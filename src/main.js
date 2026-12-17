@@ -36,8 +36,7 @@ function startGame(canvas) {
   uploadTextures(gl);
   const geometry = createGeometry(gl);
   const models = createModels(state, geometry);
-  const { district } = createDistrictBuilder(geometry);
-  const city = createCity(district);
+  const city = createCity(createDistrictBuilder(geometry));
   const { drawActors } = createActorRenderer(state, gl, programs, models, geometry, city);
   const particles = createParticles(state, gl, programs, city, audio);
   const surface = createLensSurface(state, gl, programs.surface);
@@ -62,12 +61,12 @@ function startGame(canvas) {
 
   function simulate(dt) {
     session.time += dt;
+    city.update(taxi.x, taxi.z, session.practice);
     if (session.running) {
       driving.update(dt);
       races.sprint(dt);
       fares.jobs(dt);
     }
-    city.update(taxi.x, taxi.z);
     traffic(dt);
     if (session.running) rewards.momentum(dt);
   }
