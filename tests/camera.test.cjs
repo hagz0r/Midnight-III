@@ -9,6 +9,8 @@ const vm = require('node:vm');
 const context = vm.createContext({});
 for (const script of [
   'core/math',
+  'physics/transmission',
+  'physics/suspension',
   'physics/vehicle',
   'physics/collision',
   'physics/drift',
@@ -138,9 +140,11 @@ test('a head-on crash and glancing contacts reach the camera through the driving
     sim.step(0.067);
     if (side) {
       assert.equal(Math.sign(sim.camera.roll), -side);
+      assert.equal(Math.sign(taxi.leanV), -side);
       assert.ok(taxi.speed > 20);
     } else {
       assert.ok(sim.camera.surge > 0.4 && sim.camera.blink > 0.75);
+      assert.ok(taxi.pitchV < 0);
       assert.ok(taxi.speed < 0);
     }
   }

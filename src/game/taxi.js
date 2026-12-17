@@ -142,9 +142,8 @@ function createFares({ trip, session, taxi }, audio) {
     }
     waitTime = canStop() && abs(taxi.speed) < 2.4 ? waitTime + dt : 0;
     if (waitTime > 0.23) {
-      taxi.speed = 0;
+      VehiclePhysics.stop(taxi);
       waitTime = 0;
-      taxi.hold = 0.2;
       if (!trip.riding) {
         // A late stop brings the pickup to the same curb beside the stopped cab.
         if (d > 9) {

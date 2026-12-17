@@ -53,7 +53,6 @@ function createRewards({ bonus, taxi, session }, audio) {
     clean = 0;
     bonus.flowTime = 0;
     bonus.streak *= 0.25;
-    taxi.pitchV += min(1.1, f * 0.046);
     let force = clamp((f - 1.5) / 23),
       pan = clamp(-side * 0.72, -1, 1);
     playFX(

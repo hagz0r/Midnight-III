@@ -126,9 +126,8 @@ function bindControls(
   };
   function press(key) {
     session.down[key] = 1;
-    // Keep drift inputs that begin and end between animation frames.
+    // Keep handbrake taps that begin and end between animation frames.
     if (key === 'Space') session.down.handbrakeTap = true;
-    if (key === 'KeyS' && session.down.KeyW) session.down.brakeTap = true;
   }
   addEventListener('keydown', (e) => {
     if (art.preview) return;

@@ -54,7 +54,7 @@ function createParticles(
     rnd(),
   ]);
   const plumes = [];
-  let emission = 0;
+  const emission = new Float32Array(taxi.wheels.length);
   let rockets = [],
     since = 1.83,
     flash = [0, 0, 0, 0];
@@ -223,20 +223,26 @@ function createParticles(
   function tireSmoke(dt) {
     const speed = abs(taxi.speed);
     const spray = max(weather.wetRoad, weather.icyRoad) * smooth((speed - 6) / 23);
-    const slip = taxi.tireSlip;
-    const strength = max(slip, 0.24 * spray);
     const quality = ArtProfiles.quality[art.options.quality].density;
     const reduced = art.options.reducedMotion;
-    const rate = (12 + 1.18 * speed) * smooth(strength / 0.38) * quality * (reduced ? 0.6 : 1);
-    // Sample along the path between frames, including multiple pairs at high speed.
-    emission = rate > 0 && !art.preview ? emission + rate * dt : 0;
-    while (emission >= 1) {
-      emission--;
-      const age = emission / rate;
-      const vx = sin(taxi.heading) * taxi.speed;
-      const vz = cos(taxi.heading) * taxi.speed;
-      for (const side of [-1, 1]) {
-        const wheel = rearWheelContact(taxi, side);
+    const density = (12 + 1.18 * speed) * quality * (reduced ? 0.6 : 1);
+    const vx = sin(taxi.heading) * taxi.speed;
+    const vz = cos(taxi.heading) * taxi.speed;
+    // Sample each contact independently. The driven fronts can spin while the rear rolls.
+    for (const [index, tire] of taxi.wheels.entries()) {
+      const slip = tire.slip;
+      const strength = max(slip, tire.front ? 0 : 0.24 * spray);
+      const rate = density * smooth(strength / 0.38) * (tire.front ? 0.65 : 1);
+      if (!rate || !tire.compression || art.preview) {
+        emission[index] = 0;
+        continue;
+      }
+      emission[index] += rate * dt;
+      const wheel = Suspension.contact(taxi, tire);
+      const side = Math.sign(tire.x);
+      while (emission[index] >= 1) {
+        emission[index]--;
+        const age = emission[index] / rate;
         const spread = side * (1.1 + rnd() * 1.8 + slip * 1.7);
         const wake = 0.09 + 0.12 * rnd();
         const seed = rnd();
@@ -249,7 +255,7 @@ function createParticles(
           age: age - dt,
           life: (0.95 + 0.55 * seed) * (1 - 0.23 * weather.wetRoad),
           size: (0.82 + rnd() * 0.36) * (0.6 + 0.4 * strength),
-          opacity: strength * (reduced ? 0.26 : 0.56) * (1 - 0.4 * weather.anime),
+          opacity: strength * (reduced ? 0.22 : 0.47) * (tire.front ? 0.55 : 1) * (1 - 0.4 * weather.anime),
           spray,
           seed,
         });
@@ -295,10 +301,11 @@ function createParticles(
     let ux = sin(taxi.yaw),
       uz = cos(taxi.yaw);
     function local(a, Y, b, ...rest) {
+      const dz = b * uz - a * ux;
       glow(
         taxi.x + a * uz + b * ux,
-        Y + taxi.elevation + taxi.deckSlope * b * cos(taxi.yaw),
-        taxi.z - a * ux + b * uz,
+        Y + taxi.elevation + taxi.spring + taxi.deckSlope * dz + b * taxi.pitchCar + a * taxi.lean,
+        taxi.z + dz,
         ...rest,
       );
     }
@@ -389,7 +396,7 @@ function createParticles(
 
   function resetParticles() {
     plumes.length = 0;
-    emission = 0;
+    emission.fill(0);
     rockets = [];
     since = 3.1;
     flash = [0, 0, 0, 0];

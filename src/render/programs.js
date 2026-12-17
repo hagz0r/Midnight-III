@@ -140,7 +140,8 @@ layout(location=1)in vec3 norm;
 layout(location=2)in vec3 tint;
 layout(location=3)in vec3 extra;
 uniform bool vehicle,ground;uniform vec4 body;uniform vec4 poseFX;
-uniform float steer;
+uniform float steer,wheelAngle;
+uniform vec4 wheelHeights;
 out vec3 wp,n,c,info;
 void main(){
 if(ground){
@@ -158,8 +159,23 @@ if(extra.z==29.){
   vec2 turn=mat2(cos(a),-sin(a),sin(a),cos(a))*spoke-spoke;
   wp+=vec3(turn.x,0.,0.)+vertical*turn.y;
 }
-float s=poseFX.y,d=poseFX.z;wp.y+=s*wp.z+d*wp.x+poseFX.x+poseFX.w;wp.x-=d*(pos.y-.42);wp.z-=s*(pos.y-.42);mat2 rot=mat2(body.w,-body.z,body.z,body.w);
-wp.xz=rot*wp.xz+body.xy;n.xz=rot*norm.xz;
+if(extra.z==30. || extra.z==31.){
+  info.z=extra.z-29.;
+  int wheel=(pos.z>0.?0:2)+(pos.x<0.?0:1);
+  wp.y+=wheelHeights[wheel];
+  if(pos.z>0.){
+    vec2 hub=vec2(sign(pos.x)*.97,1.716);
+    mat2 lock=mat2(cos(wheelAngle),-sin(wheelAngle),sin(wheelAngle),cos(wheelAngle));
+    wp.xz=hub+lock*(wp.xz-hub);
+    n.xz=lock*n.xz;
+  }
+}else{
+  float s=poseFX.y,d=poseFX.z;
+  wp.y+=s*wp.z+d*wp.x+poseFX.x+poseFX.w;
+  wp.x-=d*(pos.y-.42);wp.z-=s*(pos.y-.42);
+}
+mat2 rot=mat2(body.w,-body.z,body.z,body.w);
+wp.xz=rot*wp.xz+body.xy;n.xz=rot*n.xz;
 }
 if(extra.z==7.) {
   wp+=rt*extra.x;
@@ -455,8 +471,8 @@ if(detail.z==4.) {
 uv=corner;style=detail.z;
 if(style==7.){
   // Collapse invisible billboards before they can fill the screen near the camera.
-  v*=step(1.,center.w);
-  c=vec3(rgb.x*smoothstep(1.,3.8,center.w),rgb.yz);
+  v*=step(2.,center.w);
+  c=vec3(rgb.x*smoothstep(2.,6.5,center.w),rgb.yz);
 }else c=rearGrade(rgb)*(1.-smoothstep(112.,245.,center.w));
 gl_Position=center+vec4(v*detail.xy*lens,0.,0.);
 }`,

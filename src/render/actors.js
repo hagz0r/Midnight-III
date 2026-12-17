@@ -91,7 +91,8 @@ function createActorRenderer(
   }
   function drawActors(rear = false) {
     function pose(obj, a, b, r, v = 0, h = 0, p = 0) {
-      gl.uniform4f(loc(solid, 'poseFX'), h, p, v === 1 ? taxi.lean : 0, v === 1 ? taxi.spring : 0);
+      const roll = v === 1 ? taxi.lean - taxi.deckSlope * sin(taxi.yaw) : 0;
+      gl.uniform4f(loc(solid, 'poseFX'), h, p, roll, v === 1 ? taxi.spring : 0);
       gl.uniform4f(loc(solid, 'body'), a, b, sin(r), cos(r));
       gl.uniform1i(loc(solid, 'role'), v);
       obj.draw();
@@ -148,6 +149,11 @@ function createActorRenderer(
         0,
       );
     if (rear) return;
+    gl.uniform1f(loc(solid, 'wheelAngle'), taxi.steerAngle);
+    gl.uniform4fv(
+      loc(solid, 'wheelHeights'),
+      taxi.wheels.map((wheel) => Suspension.contact(taxi, wheel).y),
+    );
     pose(
       camera.mode === 3 && !camera.shooting ? models.cockpit : carmesh,
       taxi.x,

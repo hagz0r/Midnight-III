@@ -1,49 +1,38 @@
 'use strict';
 
-function rearWheelContact(taxi, side) {
-  const { sin, cos } = Math;
-  const x = taxi.x - 1.72 * sin(taxi.yaw) + side * 0.94 * cos(taxi.yaw);
-  const z = taxi.z - 1.72 * cos(taxi.yaw) - side * 0.94 * sin(taxi.yaw);
-  const y = taxi.viaduct === null ? taxi.elevation : Roads.arch(Roads.localZ(z)) + 0.025;
-  return { x, y, z };
-}
-
 function createTireTracks(gl, { mesh, quad }) {
   const { sin, cos, abs, hypot } = Math;
   const tracks = mesh(1024 * 12);
-  let previous = null;
+  const previous = [];
   let lastPark = null;
 
   function record(taxi, park) {
     if (lastPark !== park) {
       lastPark = park;
-      previous = null;
+      previous.length = 0;
       tracks.clear();
     }
-    if (taxi.tireSlip < 0.27 || taxi.curbLevel > 0.1 || abs(taxi.speed) < 2) {
-      previous = null;
-      return;
-    }
-    const { x, z } = taxi;
-    const distance = previous ? hypot(x - previous.x, z - previous.z) : Infinity;
-    if (distance < 0.52) return;
-    const tires = [-1, 1].map((side) => {
-      const wheel = rearWheelContact(taxi, side);
-      return [-0.12, 0.12].map((edge) => [
-        wheel.x + edge * cos(taxi.yaw),
-        wheel.y + 0.018,
-        wheel.z - edge * sin(taxi.yaw),
-      ]);
-    });
-    if (distance < 5) {
-      const tint = [taxi.tireSlip, 0, 0];
-      for (let i = 0; i < tires.length; i++) {
-        const [a, b] = previous.tires[i];
-        quad(a, b, tires[i][1], tires[i][0], tint, 28, [0, 1, 0]);
+    for (const [i, wheel] of taxi.wheels.entries()) {
+      if (!wheel.compression || wheel.slip < 0.27 || wheel.curb > 0.1 || abs(taxi.speed) < 2) {
+        previous[i] = null;
+        continue;
       }
-      tracks.append();
+      const { x, y, z } = Suspension.contact(taxi, wheel);
+      const last = previous[i];
+      const distance = last ? hypot(x - last.x, z - last.z) : Infinity;
+      if (distance < 0.52) continue;
+      const angle = taxi.yaw + (wheel.front ? taxi.steerAngle : 0);
+      const dx = 0.12 * cos(angle);
+      const dz = 0.12 * sin(angle);
+      const height = y + (taxi.viaduct === null ? 0.018 : 0.043);
+      const left = [x - dx, height, z + dz];
+      const right = [x + dx, height, z - dz];
+      if (distance < 5) {
+        quad(last.left, last.right, right, left, [wheel.slip, 0, 0], 28, [0, 1, 0]);
+        tracks.append();
+      }
+      previous[i] = { x, z, left, right };
     }
-    previous = { x, z, tires };
   }
 
   function draw() {

@@ -10,6 +10,8 @@ const vm = require('node:vm');
 const context = vm.createContext({});
 for (const file of [
   'core/math',
+  'physics/transmission',
+  'physics/suspension',
   'physics/vehicle',
   'physics/collision',
   'physics/drift',
@@ -24,7 +26,7 @@ for (const file of [
   const filename = path.join(__dirname, '../src', file + '.js');
   vm.runInContext(fs.readFileSync(filename, 'utf8'), context, { filename });
 }
-const { createVehicle, step } = vm.runInContext('VehiclePhysics', context);
+const { createVehicle, step, resetMotion } = vm.runInContext('VehiclePhysics', context);
 const roads = vm.runInContext('Roads', context);
 const { createDriftScore, resolveContact } = context;
 const dry = { rain: 0, ice: 0, grade: 0, curb: 0 };
@@ -40,18 +42,47 @@ function drive(car, seconds, inputs, surface = dry, drift) {
   return earned;
 }
 
-test('braking stops the car before engaging reverse, and ice extends braking distance', () => {
+test('the taxi gearbox derives five speed bands from drag, with separate downshifts and reverse', () => {
   const car = createVehicle();
-  const iceCar = createVehicle();
-  car.speed = iceCar.speed = 25;
-  drive(car, 1.5, { reverse: 1 });
-  drive(iceCar, 1.5, { reverse: 1 }, { ...dry, ice: 1 });
-  assert.equal(car.speed, 0);
-  assert.ok(iceCar.speed > 4);
-  drive(car, 1, { reverse: 1 });
-  assert.ok(car.speed < 0);
-  drive(car, 1, { throttle: 1 });
-  assert.ok(car.speed > 0);
+  const { ratios, speedLimit, reverseLimit } = car.handling;
+  assert.equal(ratios.length, 6);
+  assert.ok(Math.abs(speedLimit - 40.2) < 1e-6);
+  assert.ok(Math.abs(reverseLimit - 10.05) < 1e-6);
+  assert.ok(Math.abs(ratios[2].up - 16.08) < 1e-6);
+  car.speed = 16.1;
+  drive(car, 1 / 120, { throttle: 1 });
+  assert.equal(car.gear, 3);
+  car.speed = 15;
+  drive(car, 1 / 120, {});
+  assert.equal(car.gear, 3);
+  car.speed = 14;
+  drive(car, 1 / 120, {});
+  assert.equal(car.gear, 2);
+  drive(car, 20, { throttle: 1 });
+  assert.equal(car.gear, 5);
+  assert.ok(Math.abs(car.speed - speedLimit) < 0.05);
+});
+
+test('braking passes through a stop before reverse and ice extends braking distance', () => {
+  function stopDistance(surface) {
+    const car = createVehicle();
+    car.speed = 25;
+    let distance = 0;
+    for (let i = 0; i < 360 && car.speed > 0; i++) {
+      drive(car, 1 / 120, { reverse: 1 }, surface);
+      distance += car.speed / 120;
+    }
+    assert.equal(car.speed, 0);
+    drive(car, 0.5, { reverse: 1 }, surface);
+    assert.ok(car.speed < 0 && car.gear === 0);
+    drive(car, 1, { throttle: 1 }, surface);
+    assert.ok(car.speed > 0 && car.gear > 0);
+    return distance;
+  }
+  const asphalt = stopDistance(dry);
+  const rain = stopDistance(wet);
+  const ice = stopDistance({ ...dry, ice: 1 });
+  assert.ok(asphalt < rain && rain < ice);
 });
 
 test('steering scales down at speed and a normal corner earns no drift points', () => {
@@ -63,19 +94,20 @@ test('steering scales down at speed and a normal corner earns no drift points', 
   const inputs = { throttle: 1, turn: 1 };
   drive(slow, 1, inputs, wet, drift);
   drive(fast, 1, inputs, wet, drift);
-  assert.ok(slow.yaw > fast.yaw * 2);
+  assert.ok(slow.steerAngle > fast.steerAngle * 3);
+  assert.ok(slow.yaw > fast.yaw);
   assert.equal(drift.active, false);
 });
 
-test('a short steering input moves the nose promptly and releases without starting a drift', () => {
+test('keyboard steering builds progressively and releases without starting a drift', () => {
   const car = createVehicle();
   car.speed = 18;
   drive(car, 0.15, { throttle: 1, turn: 1 }, wet);
-  assert.ok(car.steer > 0.8 && car.yaw > 0.025);
+  assert.ok(car.steer > 0.75 && car.steer < 0.82 && car.yaw > 0.025);
   drive(car, 0.85, { throttle: 1, turn: 1 }, wet);
-  assert.ok(car.yaw > 0.9 && car.yaw < 1.4);
+  assert.ok(car.yaw > 0.7 && car.yaw < 1);
   drive(car, 0.45, { throttle: 1 }, wet);
-  assert.ok(Math.abs(car.yawRate) < 0.08 && car.drift === 0);
+  assert.ok(Math.abs(car.yawRate) < 0.08 && car.sliding < 0.01);
 });
 
 test('a keyboard nudge trims the course without carrying on into a full turn', () => {
@@ -85,65 +117,86 @@ test('a keyboard nudge trims the course without carrying on into a full turn', (
     drive(car, 0.125, { turn, throttle: 1 }, wet);
     drive(car, 0.5, { throttle: 1 }, wet);
     const degrees = (turn * car.heading * 180) / Math.PI;
-    assert.ok(degrees > 1 && degrees < 4);
+    assert.ok(degrees > 1 && degrees < 5);
     assert.ok(Math.abs(car.yawRate) < 0.01);
   }
 });
 
-test('a brief handbrake tap sustains a wide powered drift at city speeds across surfaces', () => {
-  for (const surface of [wet, dry, { ...dry, ice: 1 }]) {
-    const car = createVehicle();
-    car.speed = 20;
-    drive(car, 0.125, { throttle: 1, turn: 1, handbrake: true }, surface);
-    drive(car, 5, { throttle: 1, turn: 1 }, surface);
-    assert.ok(car.speed > 16 && car.speed < 25);
-    const degrees = ((car.yaw - car.heading) * 180) / Math.PI;
-    assert.ok(degrees > 27 && degrees < 32);
-    assert.ok(car.speed / car.yawRate > 20);
-    assert.ok(car.tireSlip > 0.85);
-    drive(car, 1, { throttle: 1 }, surface);
-    assert.ok(Math.abs(car.yaw - car.heading) < 0.02);
-    assert.ok(car.tireSlip < 0.01);
-  }
+test('front-wheel thrust, handbrake and suspension contact act on individual tires', () => {
+  const car = createVehicle();
+  drive(car, 0.4, { throttle: 1, nitro: true }, wet);
+  const [left, right, rearLeft, rearRight] = car.wheels;
+  assert.equal(left.state, 'spinning');
+  assert.equal(right.state, 'spinning');
+  assert.equal(rearLeft.state, 'rolling');
+  assert.equal(rearRight.slip, 0);
+  assert.ok(left.slip > 0.8);
+  car.speed = 20;
+  drive(car, 0.15, { throttle: 1, handbrake: true }, wet);
+  assert.equal(rearLeft.state, 'locked');
+  assert.equal(rearRight.state, 'locked');
+  assert.notEqual(left.state, 'locked');
+  left.ground = -0.5;
+  drive(car, 1 / 120, { throttle: 1 }, wet);
+  assert.equal(left.state, 'air');
+  assert.equal(left.load, 0);
+  assert.ok(right.load > 0);
+  resetMotion(car);
+  assert.ok(car.wheels.every((wheel) => wheel.state === 'rolling' && wheel.slip === 0 && wheel.ground === 0));
+  assert.equal(car.tireSlip, 0);
 });
 
-test('a quick brake tap between frames starts a drift and is consumed just once', () => {
-  for (const tap of ['handbrakeTap', 'brakeTap']) {
+test('a handbrake tap between frames is consumed once and does not latch a drift angle', () => {
+  const state = context.createGameState();
+  const { taxi, session } = state;
+  session.practice = roads.driftPark(0);
+  taxi.speed = 20;
+  session.down = { KeyW: 1, KeyD: 1, handbrakeTap: true };
+  const driving = context.createDriving(state, { playFX() {} }, {}, { near: [] });
+  driving.update(1 / 240);
+  assert.equal(session.down.handbrakeTap, true);
+  driving.update(1 / 240);
+  assert.equal(taxi.brake, 1);
+  assert.equal(taxi.wheels[2].state, 'locked');
+  for (let i = 0; i < 16; i++) driving.update(1 / 30);
+  assert.equal(taxi.brake, 0);
+  assert.ok(taxi.speed > 18 && taxi.sliding < 0.01);
+});
+
+test('a timed turn with handbrake follows the same path at 30, 60, 120 and 144 Hz', () => {
+  function run(fps) {
     const state = context.createGameState();
     const { taxi, session } = state;
     session.practice = roads.driftPark(0);
-    taxi.speed = 20;
-    session.down = { KeyW: 1, KeyD: 1, [tap]: true };
+    state.weather.wetRoad = 1;
     const driving = context.createDriving(state, { playFX() {} }, {}, { near: [] });
-    driving.update(1 / 240);
-    assert.equal(session.down[tap], true);
-    driving.update(1 / 240);
-    assert.equal(taxi.brake, 1);
-    for (let i = 0; i < 16; i++) driving.update(1 / 30);
-    assert.equal(taxi.brake, 0);
-    assert.ok(taxi.speed > 18 && taxi.yaw - taxi.heading > 0.45);
+    session.down.KeyW = 1;
+    for (let frame = 0; frame < 6 * fps; frame++) {
+      session.down.KeyD = Number(frame >= 4 * fps && frame < 5 * fps);
+      session.down.Space = frame >= (13 * fps) / 3 && frame < 5 * fps;
+      driving.update(1 / fps);
+    }
+    return [taxi.x, taxi.z, taxi.speed, taxi.yaw, taxi.heading];
   }
+  const expected = run(120);
+  for (const fps of [30, 60, 144]) assert.deepEqual(run(fps), expected);
 });
 
-test('early handbrake and a pause between opposite turns still link, then grip returns', () => {
-  const car = createVehicle();
-  const drift = createDriftScore();
-  car.speed = 20;
-  drive(car, 0.05, { throttle: 1, handbrake: true }, wet, drift);
-  drive(car, 0.08, { throttle: 1 }, wet, drift);
-  assert.equal(car.yaw, 0);
-  drive(car, 1, { throttle: 1, turn: 1 }, wet, drift);
-  assert.match(drift.label, /×1$/);
-  drive(car, 0.3, { throttle: 1 }, wet, drift);
-  drive(car, 0.8, { throttle: 1, turn: -1 }, wet, drift);
-  assert.ok(car.yaw - car.heading < -0.45);
-  assert.match(drift.label, /×2$/);
-  const exitHeading = car.heading;
-  drive(car, 0.65, { throttle: 1 }, wet, drift);
-  assert.ok(Math.abs(car.heading - exitHeading) < 0.21);
-  assert.ok(Math.abs(car.yaw - car.heading) < 0.035);
-  drive(car, 1, { throttle: 1, turn: 1 }, wet);
-  assert.ok(car.drift < 0.01);
+test('entry speed and time on the handbrake determine the slide, and front drive pulls it straight', () => {
+  function corner(speed, duration) {
+    const car = createVehicle();
+    car.speed = speed;
+    drive(car, 0.35, { throttle: 1, turn: 1 }, wet);
+    drive(car, duration, { throttle: 1, turn: 1, handbrake: true }, wet);
+    const angle = car.yaw - car.heading;
+    drive(car, 1.8, { throttle: 1 }, wet);
+    assert.ok(Math.abs(car.yaw - car.heading) < 0.02 && car.tireSlip < 0.01);
+    return angle;
+  }
+  const wide = corner(26, 0.9);
+  assert.ok(wide > 0.4);
+  assert.ok(corner(26, 0.2) < wide / 2);
+  assert.ok(corner(20, 0.9) < wide);
 });
 
 function driveStraight(z, yaw, offset, viaduct, dt) {
@@ -166,6 +219,22 @@ test('throttle alone keeps the chosen course across streets, bends and the viadu
   }
 });
 
+test('the front springs compress before the rear ones as the taxi climbs a curb', () => {
+  const entering = driveStraight(45, Math.PI / 2, 6.65, null, 0.05);
+  for (const wheel of entering.wheels) {
+    if (wheel.front) {
+      assert.ok(wheel.curb > 0.9 && wheel.compression > wheel.rest);
+    } else {
+      assert.equal(wheel.curb, 0);
+    }
+  }
+  assert.ok(entering.pitchCar > 0.01 && entering.heaveV > 0);
+  assert.ok(entering.spring < 0);
+  const settled = driveStraight(45, Math.PI / 2, 6.65, null, 1);
+  assert.ok(settled.wheels.every((wheel) => wheel.curb === 1));
+  assert.ok(Math.abs(settled.spring) < 0.01 && Math.abs(settled.pitchCar) < 0.01);
+});
+
 test('a bridge rail deflects velocity without steering the body along the road', () => {
   const z = 2 * roads.span + 165;
   for (const side of [-1, 1]) {
@@ -177,17 +246,18 @@ test('a bridge rail deflects velocity without steering the body along the road',
   }
 });
 
-test('a short handbrake tap starts a sustained slide, then a linked turn banks exactly once', () => {
+test('two opposite handbrake turns multiply a clean drift and bank exactly once', () => {
   const car = createVehicle();
   const drift = createDriftScore();
-  car.speed = 24;
-  drive(car, 0.4, { throttle: 1, turn: 1, handbrake: true }, wet, drift);
-  drive(car, 0.5, { throttle: 1, turn: 1 }, wet, drift);
+  car.speed = 30;
+  drive(car, 0.35, { throttle: 1, turn: 1 }, wet, drift);
+  drive(car, 0.65, { throttle: 1, turn: 1, handbrake: true }, wet, drift);
+  drive(car, 0.3, { throttle: 1 }, wet, drift);
   assert.ok(car.yaw - car.heading > 0.3);
   assert.match(drift.label, /×1$/);
-  drive(car, 0.25, { throttle: 1, turn: -1, handbrake: true }, wet, drift);
-  drive(car, 1, { throttle: 1, turn: -1 }, wet, drift);
-  assert.ok(car.yaw - car.heading < -0.3);
+  drive(car, 0.45, { throttle: 1, turn: -1 }, wet, drift);
+  drive(car, 0.75, { throttle: 1, turn: -1, handbrake: true }, wet, drift);
+  assert.ok(car.yaw - car.heading < -0.2);
   assert.match(drift.label, /×2$/);
   assert.ok(drive(car, 1.5, { throttle: 1 }, wet, drift) > 0);
   assert.ok(Math.abs(car.yaw - car.heading) < 0.02);
@@ -197,18 +267,52 @@ test('a short handbrake tap starts a sustained slide, then a linked turn banks e
 test('a collision breaks the chain and glancing contact preserves tangential speed', () => {
   const car = createVehicle();
   const drift = createDriftScore();
-  car.speed = 22;
-  drive(car, 0.4, { throttle: 1, turn: 1, handbrake: true }, wet, drift);
-  drive(car, 0.4, { throttle: 1, turn: 1 }, wet, drift);
+  car.speed = 26;
+  drive(car, 0.35, { throttle: 1, turn: 1 }, wet, drift);
+  drive(car, 0.75, { throttle: 1, turn: 1, handbrake: true }, wet, drift);
   assert.ok(drift.active);
   const tangent = Math.cos(car.heading) * car.speed;
   const impact = resolveContact(car, -1, 0);
   assert.ok(impact > 2.5);
-  assert.equal(car.driftWindow, 0);
   assert.ok(Math.abs(Math.cos(car.heading) * car.speed - tangent) < 1e-6);
   assert.equal(resolveContact(car, -1, 0), 0);
   assert.equal(drift.update(1 / 120, car, false), 0);
   assert.equal(drift.active, false);
+});
+
+test('an off-centre impact transfers momentum to yaw on the struck side', () => {
+  for (const side of [-1, 1]) {
+    const car = createVehicle();
+    car.speed = 20;
+    const post = { x: 0.8 * side, z: 3, r: 0, hw: 0.25, hl: 0.25 };
+    const [, nx, nz, arm] = context.penetration({ x: 0, z: 0, r: 0 }, post);
+    assert.equal(resolveContact(car, nx, nz, arm), 20);
+    assert.equal(Math.sign(car.yawRate), side);
+    assert.ok(car.speed > 0 && car.speed < 20);
+    assert.equal(resolveContact(car, nx, nz, arm), 0);
+  }
+});
+
+test('a rear-end impact transfers momentum along the lane and separates the cars', () => {
+  const car = createVehicle();
+  car.speed = 25;
+  const other = { x: 0, z: 5.5, r: 0, v: 10, id: 1 };
+  const [, nx, nz, arm] = context.penetration({ x: 0, z: 0, r: 0 }, other);
+  assert.equal(resolveContact(car, nx, nz, arm, other), 15);
+  assert.ok(Math.abs(car.speed + other.v - 35) < 1e-6);
+  assert.ok(Math.abs(other.v - car.speed - 0.75) < 1e-6);
+  assert.equal(car.yawRate, 0);
+  assert.equal(resolveContact(car, nx, nz, arm, other), 0);
+});
+
+test('an oncoming car can stop on impact without reversing into the queue', () => {
+  const car = createVehicle();
+  car.speed = 25;
+  const other = { r: Math.PI, v: 10, id: 1 };
+  assert.equal(resolveContact(car, 0, -1, 0, other), 35);
+  assert.equal(other.v, 0);
+  assert.ok(car.speed < 0);
+  assert.equal(resolveContact(car, 0, -1, 0, other), 0);
 });
 
 function trafficSimulation() {

@@ -115,10 +115,12 @@ function createModels({ session }, geometry) {
       for (let z of [-1.72, 1.716]) {
         let p = [s * 0.86, 0.408, z],
           q = [s * 1.084, 0.408, z];
-        pole(p, q, 0.406, ink, 1, 0.406, 18);
-        pole(q, [s * 1.087, 0.408, z], 0.406, ink, 1, 0, 18);
-        pole([s * 1.091, 0.408, z], [s * 1.101, 0.408, z], 0.275, nickel, 2, 0, 18);
-        pole([s * 1.109, 0.408, z], [s * 1.13, 0.408, z], 0.158, metal, 2, 0, 12);
+        const tire = hero ? 30 : 1;
+        const rim = hero ? 31 : 2;
+        pole(p, q, 0.406, ink, tire, 0.406, 18);
+        pole(q, [s * 1.087, 0.408, z], 0.406, ink, tire, 0, 18);
+        pole([s * 1.091, 0.408, z], [s * 1.101, 0.408, z], 0.275, nickel, rim, 0, 18);
+        pole([s * 1.109, 0.408, z], [s * 1.13, 0.408, z], 0.158, metal, rim, 0, 12);
       }
       if (taxi)
         for (let i = -8; i <= 9; i++)

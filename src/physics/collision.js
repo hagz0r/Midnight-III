@@ -39,33 +39,54 @@ function penetration(a, b) {
       nz = p < 0 ? -j : j;
     }
   }
-  return [best + 0.004, nx, nz];
+  // Project the supporting corner onto the tangent. For parallel faces use
+  // the midpoint of the overlap, so a square impact does not spin the car.
+  const side = nx * v - nz * u;
+  const nose = nx * u + nz * v;
+  const otherSide = nx * c - nz * s;
+  const otherNose = nx * s + nz * c;
+  const center = dx * nz - dz * nx;
+  let arm;
+  if (abs(side) > 1e-6 && abs(nose) > 1e-6) {
+    arm = w * Math.sign(side) * nose - l * Math.sign(nose) * side;
+  } else if (abs(otherSide) > 1e-6 && abs(otherNose) > 1e-6) {
+    arm = center + m * Math.sign(otherNose) * otherSide - n * Math.sign(otherSide) * otherNose;
+  } else {
+    const span = abs(side) * l + abs(nose) * w;
+    const extent = abs(otherSide) * m + abs(otherNose) * n;
+    arm = (Math.max(-span, center - extent) + Math.min(span, center + extent)) / 2;
+  }
+  return [best + 0.004, nx, nz, arm];
 }
 
-// Resolve only the closing velocity. A glancing impact retains motion along
-// the wall, while the car body can still be pointing into the obstacle.
-function resolveContact(car, nx, nz, otherSpeed = 0) {
-  const { sin, cos, abs, atan2, hypot, sign } = Math;
-  const { clamp } = GameMath;
-  let vx = sin(car.heading) * car.speed;
-  let vz = cos(car.heading) * car.speed;
-  const closing = otherSpeed - (vx * nx + vz * nz);
+// A traffic car can exchange momentum along its lane. Walls and rails are fixed.
+function resolveContact(car, nx, nz, contact, other) {
+  const { sin, cos } = Math;
+  const { mass, turnMass, restitution, centerForward, centerHeight, bumperHeight } = car.handling;
+  const side = nx * cos(car.yaw) - nz * sin(car.yaw);
+  const nose = nx * sin(car.yaw) + nz * cos(car.yaw);
+  const arm = contact === undefined ? 0 : contact - centerForward * side;
+  const right = car.speed * sin(car.heading - car.yaw);
+  const forward = car.speed * cos(car.heading - car.yaw);
+  const along = other ? nx * sin(other.r) + nz * cos(other.r) : 0;
+  const otherSpeed = other ? other.v * along : 0;
+  const closing = otherSpeed - (right * side + forward * nose + car.yawRate * arm);
   if (closing <= 0) return 0;
 
-  const impulse = closing * 1.16;
-  vx += nx * impulse;
-  vz += nz * impulse;
-  const forward = vx * sin(car.yaw) + vz * cos(car.yaw);
-  const right = vx * cos(car.yaw) - vz * sin(car.yaw);
-  const direction = sign(forward) || sign(car.speed) || 1;
-  const speed = hypot(vx, vz);
-  const limit = direction > 0 ? car.handling.speedLimit : car.handling.reverseLimit;
-  car.speed = speed < 0.22 ? 0 : direction * Math.min(limit, speed);
-  car.heading = car.yaw + (car.speed ? atan2(right * direction, abs(forward)) : 0);
-  const side = nx * cos(car.yaw) - nz * sin(car.yaw);
-  car.yawRate *= 1 - 0.8 * (1 - abs(side));
-  car.yawRate += clamp(side * closing * 0.014, -0.38, 0.38);
-  car.drift = 0;
-  car.driftWindow = 0;
+  const inverseMass = 1 / mass + (arm * arm) / turnMass;
+  const otherMass = other?.id === 4 ? 250 : mass;
+  let impulse = ((1 + restitution) * closing) / (inverseMass + (along * along) / otherMass);
+  if (other) {
+    const next = other.v - (along * impulse) / otherMass;
+    // A lane follower can stop but cannot reverse through the queue behind it.
+    if (next < 0) impulse = ((1 + restitution) * closing - otherSpeed) / inverseMass;
+    other.v = Math.max(0, next);
+  }
+  VehiclePhysics.setVelocity(car, right + (side * impulse) / mass, forward + (nose * impulse) / mass);
+  car.yawRate += (arm * impulse) / turnMass;
+  // The bumper sits below the centre of mass. Excite the springs on the struck axis.
+  const tilt = ((centerHeight - bumperHeight) * impulse) / turnMass;
+  car.pitchV += nose * tilt;
+  car.leanV += side * tilt;
   return closing;
 }

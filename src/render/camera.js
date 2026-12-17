@@ -98,7 +98,7 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
     const driver = camera.mode === 3;
     const turn = preview ? preview.turn : clamp(taxi.yawRate * 0.79, -1, 1);
     camera.turn = lerp(camera.turn, turn, 1 - exp(-dt * (abs(turn) > abs(camera.turn) ? 15 : 7)));
-    const drift = spring('slide', preview ? 0 : max(taxi.sliding, taxi.drift), 15, dt);
+    const drift = spring('slide', preview ? 0 : taxi.sliding, 15, dt);
     const lateral = lerp(turn, camera.turn, drift) * moving;
     const inertia = profile.cameraInertia * motion * (0.28 + 0.72 * moving);
     const engine = taxi.engineRPM / 7000;

@@ -1,8 +1,8 @@
 'use strict';
 
 function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, cityTiles) {
-  const { abs, exp, max, min, cos, sin } = Math;
-  const { lerp, clamp, smooth } = GameMath;
+  const { abs, exp, max, min, cos, sin, tan } = Math;
+  const { lerp, smooth } = GameMath;
   const { playFX } = audio;
   const { roadAngle, delta, warp, avenue, bridgeAxis, localZ, fork, arch, incline } = Roads;
   const { dent } = rewards;
@@ -14,9 +14,6 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
     remainder = 0;
     taxi.curbLevel = 0;
     taxi.elevation = taxi.deckSlope = taxi.branch = 0;
-    taxi.lean = taxi.leanV = 0;
-    taxi.pitchCar = taxi.pitchV = 0;
-    taxi.spring = 0;
     taxi.curbTimer = -10;
     taxi.viaduct = null;
   }
@@ -43,39 +40,66 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
     return active;
   }
 
+  function curbHeight(x, z) {
+    const u = x - warp(z);
+    const dx = abs(delta(u)) - avenue(Math.round(u / 128));
+    const dz = abs(delta(z)) - avenue(Math.round(z / 128));
+    return smooth((min(dx, dz) - 6.61) / 1.94);
+  }
+
+  function sampleGround() {
+    if (taxi.viaduct !== null) {
+      taxi.elevation = arch(localZ(taxi.z));
+      taxi.deckSlope = incline(taxi.z);
+    }
+    const slope = tan(taxi.deckSlope);
+    for (const wheel of taxi.wheels) {
+      const { x, z } = Suspension.contact(taxi, wheel);
+      if (session.practice) {
+        wheel.curb = wheel.ground = 0;
+      } else if (taxi.viaduct !== null) {
+        wheel.curb = 0;
+        wheel.ground = arch(localZ(z)) - taxi.elevation - slope * (z - taxi.z);
+      } else {
+        wheel.curb = curbHeight(x, z);
+        wheel.ground = wheel.curb * (0.151 + 0.108 * weather.icyRoad) - taxi.elevation;
+      }
+    }
+  }
+
   function drive(dt) {
-    const { KeyW, KeyS, KeyD, KeyA, Space, handbrakeTap, brakeTap } = session.down;
-    session.down.handbrakeTap = session.down.brakeTap = false;
+    const { KeyW, KeyS, KeyD, KeyA, Space, handbrakeTap } = session.down;
+    session.down.handbrakeTap = false;
+    sampleGround();
     if (trip.boarding > 0 || trip.leaving > 3.05 || (session.race && session.time < session.race.go)) {
       VehiclePhysics.stop(taxi);
+      Suspension.support(taxi, dt);
+      Suspension.integrate(taxi, dt);
       taxi.engineRPM = lerp(taxi.engineRPM, KeyW ? 3600 : 910, 1 - exp(-dt * 6));
-      return KeyW ? 0.48 : 0;
+      taxi.throttle = KeyW ? 0.48 : 0;
+      return;
     }
     const handbrake = Boolean(Space || handbrakeTap);
-    const reverse = Boolean(KeyS || (KeyW && brakeTap));
-    const nitro = updateNitro(dt, handbrake || reverse);
+    const nitro = updateNitro(dt, handbrake || KeyS);
     const gas = nitro || KeyW ? 1 : 0;
-    const v = abs(taxi.speed);
     const previousGear = taxi.gear;
     VehiclePhysics.step(
       taxi,
       {
         throttle: gas,
-        reverse: Number(reverse),
+        reverse: KeyS || 0,
         turn: (KeyD || 0) - (KeyA || 0),
         handbrake,
         nitro,
       },
-      { rain: weather.wetRoad, ice: weather.icyRoad, grade: taxi.deckSlope, curb: taxi.curbLevel },
+      { rain: weather.wetRoad, ice: weather.icyRoad, grade: taxi.deckSlope },
       dt,
     );
-    if (taxi.gear > previousGear) playFX('door', 0.115, 1.72, 0, 0.127, 0, 970);
+    if (previousGear > 0 && taxi.gear > previousGear) playFX('door', 0.115, 1.72, 0, 0.127, 0, 970);
     moveCar(dt);
-    updateSuspension(dt, v);
-    return gas;
   }
-  function hitBarrier(nx, nz) {
-    const closing = resolveContact(taxi, nx, nz);
+  function hitBarrier(nx, nz, contact) {
+    const closing = resolveContact(taxi, nx, nz, contact);
     if (closing > 2.5) dent(closing, nx, nz);
   }
   function moveOnGround(nx, nz) {
@@ -84,10 +108,10 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
       for (const ob of tile.fixtures) {
         const hit = penetration({ x: nx, z: nz, r: taxi.yaw }, ob);
         if (!hit) continue;
-        const [push, i, j] = hit;
+        const [push, i, j, contact] = hit;
         nx += push * i;
         nz += push * j;
-        hitBarrier(i, j);
+        hitBarrier(i, j, contact);
       }
     }
     taxi.x = nx;
@@ -97,11 +121,6 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
     let nx = taxi.x + sin(taxi.heading) * taxi.speed * dt,
       nz = taxi.z + cos(taxi.heading) * taxi.speed * dt;
     if (session.practice) return moveOnGround(nx, nz);
-    let dx = delta(nx - warp(nz)),
-      dz = delta(nz);
-    let extX = avenue(Math.round((nx - warp(nz)) / 128)),
-      extZ = avenue(Math.round(nz / 128));
-
     let base = bridgeAxis(nx, nz),
       t = localZ(nz),
       old = localZ(taxi.z);
@@ -131,42 +150,30 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
       taxi.elevation = arch(t);
       taxi.deckSlope = incline(nz);
     } else {
-      taxi.elevation = taxi.deckSlope = 0;
-      let sidewalk = min(abs(dx) - extX, abs(dz) - extZ);
-      let rise = smooth((sidewalk - 6.61) / 1.94);
+      taxi.deckSlope = 0;
+      const rise = curbHeight(nx, nz);
       if (rise > 0.48 !== taxi.curbLevel > 0.48 && session.time - taxi.curbTimer > 0.37) {
         taxi.curbTimer = session.time;
-        taxi.pitchV += rise > taxi.curbLevel ? 0.41 : -0.25;
-        taxi.leanV += taxi.steer * 0.76;
-        taxi.speed *= 0.978;
         playFX('door', 0.113, 0.69, 0, 0.19);
       }
       taxi.curbLevel = rise;
-      taxi.elevation = (0.151 + 0.108 * weather.icyRoad) * rise;
-      taxi.speed *= exp(-rise * 0.123 * dt);
+      const height = (0.151 + 0.108 * weather.icyRoad) * rise;
+      // Changing the ground reference must not teleport the suspended body.
+      taxi.heave += taxi.elevation - height;
+      taxi.spring += taxi.elevation - height;
+      taxi.elevation = height;
       return moveOnGround(nx, nz);
     }
     taxi.x = nx;
     taxi.z = nz;
   }
-  function updateSuspension(dt, v) {
-    let rollTarget = clamp(taxi.yawRate * taxi.speed * 0.0037, -0.093, 0.093),
-      dive = clamp(((abs(taxi.speed) - v) / dt) * 0.0035, -0.064, 0.061);
-    taxi.leanV += ((rollTarget - taxi.lean) * 93 - taxi.leanV * 13) * dt;
-    taxi.lean += taxi.leanV * dt;
-    taxi.pitchV += ((dive - taxi.pitchCar) * 124 - taxi.pitchV * 15) * dt;
-    taxi.pitchCar += taxi.pitchV * dt;
-    taxi.spring =
-      taxi.curbLevel * sin((taxi.x + taxi.z) * 5) * 0.013 +
-      (sin(taxi.z * 1.73 + taxi.x * 0.63) * 0.006 + sin(taxi.z * 0.43 + taxi.x) * 0.009) * clamp(v / 19) +
-      0.011 * sin(session.time * 30) * taxi.boost;
-  }
   function update(dt) {
     remainder += dt;
-    const steps = Math.floor(remainder / step);
+    // At 144 Hz, six frames span five ticks up to floating-point roundoff.
+    const steps = Math.floor(remainder / step + 1e-9);
     if (!steps) return;
     remainder -= steps * step;
-    for (let i = 0; i < steps; i++) taxi.throttle = drive(step);
+    for (let i = 0; i < steps; i++) drive(step);
   }
 
   return { update, resetDrive };

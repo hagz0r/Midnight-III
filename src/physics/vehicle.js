@@ -1,228 +1,214 @@
 'use strict';
 
-// Distances in metres, time in seconds, angles in radians. Positive yaw turns right.
-// Speed is signed along heading. Keeping heading separate from body yaw also lets
-// the collision solver redirect momentum without rotating the car.
+// Distances in metres, time in seconds. Positive yaw turns right. The body angle
+// and the direction of the signed velocity are independent, including in reverse.
 const VehiclePhysics = (() => {
-  const { abs, atan2, cos, exp, max, min, sign, sin, sqrt, tan } = Math;
+  const { abs, asin, atan2, cos, exp, hypot, max, min, sin } = Math;
   const { clamp, lerp, smooth } = GameMath;
-  const sedan = Object.freeze({
-    wheelbase: 3.22,
-    frontWeight: 0.54,
-    centreHeight: 0.49,
-    yawInertiaPerMass: 2.85,
-    steeringLock: 0.59,
-    grip: 21.5,
-    brakeForce: 19.7,
-    brakeBias: 0.63,
-    tractionLoss: 0.76,
-    driftAngle: 0.465,
-    driftLinkTime: 0.4,
-    reverseLimit: 11,
-    speedLimit: 58,
-    acceleration: Object.freeze([0, 11.6, 10.7, 9.8, 9.1, 8.4, 7.8]),
-    rpmPerSpeed: Object.freeze([0, 548, 351, 247, 185, 149, 123]),
+
+  // TAXI (420) parameters from MTA CHandlingManager, entry 19. Axle positions
+  // match the Midnight III mesh. Engine acceleration includes the handling scale.
+  const taxi = Object.freeze({
+    mass: 1450,
+    turnMass: 4056.4,
+    centerForward: 0.3,
+    centerHeight: 0.72 - 0.25,
+    bumperHeight: 0.35,
+    frontAxle: 1.716,
+    rearAxle: -1.72,
+    halfTrack: 0.97,
+    drag: 2.2 / 2000,
+    gears: 5,
+    maxKmh: 180,
+    engineAcceleration: 7.6,
+    inertia: 10,
+    steeringLock: (35 * Math.PI) / 180,
+    brakeForce: 9.1,
+    brakeBias: 0.6,
+    traction: 0.8,
+    tractionLoss: 0.75,
+    tractionBias: 0.45,
+    springForce: 1.4,
+    damping: 0.1,
+    springTravel: 0.25 + 0.15,
+    springBias: 0.54,
+    restitution: 0.05,
+    // Rubber against road, hard pavement and the low-grip winter surface.
+    tarmac: 4.5,
+    pavement: 3.6,
+    winter: 2.8,
   });
 
   function stop(car) {
-    car.speed = 0;
+    car.speed = car.yawRate = car.acceleration = 0;
     car.heading = car.yaw;
-    car.yawRate = 0;
-    car.sliding = 0;
-    car.drift = 0;
-    car.driftWindow = 0;
-    car.tireSlip = 0;
-    car.acceleration = 0;
-    car.boost = 0;
+    car.sliding = car.tireSlip = car.wheelSpin = 0;
+    car.boost = car.throttle = 0;
     car.brake = 1;
+    car.steer = car.steerAngle = 0;
+    for (const wheel of car.wheels) {
+      wheel.slip = 0;
+      wheel.state = 'rolling';
+    }
+    Transmission.reset(car);
   }
 
   function resetMotion(car) {
     stop(car);
-    car.brake = 0;
-    car.steer = 0;
-    car.gear = 1;
+    Suspension.reset(car);
     car.engineRPM = 890;
-    car.shiftDelay = 0;
-    car.hold = 0;
-    car.nitroCooldown = 0;
+    car.brake = car.nitroCooldown = 0;
   }
 
   function createVehicle(tuning) {
-    const car = { handling: { ...sedan, ...tuning }, yaw: 0 };
+    const handling = { ...taxi, ...tuning };
+    Object.assign(handling, Transmission.configure(handling));
+    const car = { handling, wheels: Suspension.createWheels(handling), yaw: 0 };
     resetMotion(car);
     return car;
   }
 
-  function transmission(car, throttle, dt) {
-    const { rpmPerSpeed } = car.handling;
-    const speed = abs(car.speed);
-    const rpm = speed * rpmPerSpeed[car.gear];
-    car.shiftDelay = max(0, car.shiftDelay - dt);
-    if (rpm > 5920 && car.gear < rpmPerSpeed.length - 1) {
-      car.gear++;
-      car.shiftDelay = 0.095;
-    } else if (rpm < 2780 && car.gear > 1) {
-      car.gear--;
+  // Keyboard steering is filtered before the signed square. The speed limiter
+  // lets go when the driver steers into the skid or pulls the handbrake.
+  function steering(car, input, handbrake, forward, right, dt) {
+    const { steeringLock, tarmac, traction } = car.handling;
+    car.steer = lerp(car.steer, input, min(1, 10 * dt));
+    const demand = car.steer * abs(car.steer);
+    const counter = demand * right > 0 && abs(right) > 2.5;
+    let limit = steeringLock;
+    if (forward > 0.5 && !counter && !handbrake) {
+      const curve = (40 * tarmac * traction) / (forward * forward);
+      limit = min(limit, asin(min(1, curve)));
     }
-    const rev = max(865 + throttle * 920, speed * rpmPerSpeed[car.gear]);
-    const target = clamp(rev + car.tireSlip * throttle * 1220 + car.boost * 422 + throttle * 330, 820, 7040);
-    car.engineRPM = lerp(car.engineRPM, target, 1 - exp(-dt * (car.shiftDelay ? 20 : 10)));
+    car.steerAngle = limit * demand;
   }
 
-  function steering(car, controls, speed, slip, dt) {
-    const { turn = 0, handbrake } = controls;
-    const counter = turn * slip < -0.1;
-    const changingSide = turn * car.steer < 0;
-    const response = !turn || changingSide ? 38 : handbrake || counter ? 24 : 14.8 - min(speed * 0.09, 3.5);
-    car.steer = lerp(car.steer, turn, 1 - exp(-response * dt));
-    // A nudge should trim the line. Holding the key progressively unlocks full steering.
-    const input = car.steer * (0.38 + 0.62 * car.steer * car.steer);
-    const lock = car.handling.steeringLock;
-    const sensitivity = lerp(540, 375, smooth((speed - 18) / 17));
-    const limit = lock / (1 + (speed * speed) / sensitivity);
-    const extra = handbrake ? 0.55 : counter ? 0.42 : car.drift * 0.21;
-    return input * lerp(limit, lock, extra);
-  }
-
-  function updateDrift(car, controls, fast, braking, dt) {
-    const { turn = 0, handbrake, throttle = 0 } = controls;
-    const initiating = handbrake || (braking && throttle > 0);
-    const sustain = throttle > 0 && car.driftWindow > 0;
-    const active = abs(turn) > 0.15 && (initiating || sustain);
-    // Forgive a handbrake tap just before turn-in and a longer pause between
-    // bends. Without steering input the tires start regaining grip immediately.
-    if (car.speed < 8) car.driftWindow = 0;
-    else if (active) car.driftWindow = car.handling.driftLinkTime;
-    else car.driftWindow = max(handbrake ? 0.12 : 0, car.driftWindow - dt);
-    const target = active ? fast : 0;
-    const response = target > car.drift ? 21 : 8;
-    car.drift = lerp(car.drift, target, 1 - exp(-response * dt));
-  }
-
-  // The drive and lateral forces at an axle share one contact patch budget.
-  // Forces below are per unit vehicle mass (m/s²).
-  function cornerForce(slipSpeed, forward, stiffness, grip, drive) {
-    const available = sqrt(max(0, grip * grip - drive * drive));
-    const slipAngle = atan2(-slipSpeed, max(4, abs(forward)));
-    return clamp(stiffness * slipAngle, -available, available);
-  }
-
-  function axleForces(car, steerAngle, slip, pedal, braking, handbrake, surface) {
+  // A tire cancels local contact velocity up to its combined grip limit.
+  // Reference behaviour: CAutomobile::ProcessCarWheelPair and CVehicle::ProcessWheel
+  // in gta-reversed/gta-reversed@7beed6d, expressed as accelerations in m/s².
+  function tire(car, wheel, motion, road, dt) {
+    if (!wheel.compression) {
+      wheel.state = 'air';
+      wheel.slip = 0;
+      return;
+    }
     const spec = car.handling;
-    const { rain = 0, ice = 0, curb = 0 } = surface;
-    const roadGrip = 1 - 0.11 * rain - 0.36 * ice - 0.14 * curb;
-    const speedGrip = smooth((car.speed - 12) / 22);
-    // Braking gives the front tires more bite to tighten a powered slide.
-    const powerSlide = braking ? 0 : handbrake ? car.drift * 0.5 : car.drift;
-    const grip = spec.grip * roadGrip * lerp(1.5 + 0.55 * speedGrip, 1 + 0.28 * speedGrip, powerSlide);
-    const frontArm = spec.wheelbase * (1 - spec.frontWeight);
-    const rearArm = spec.wheelbase * spec.frontWeight;
-    const transfer = (spec.centreHeight * car.acceleration) / (9.81 * spec.wheelbase);
-    const frontLoad = clamp(spec.frontWeight - transfer, 0.37, 0.72);
-    const frontGrip = grip * frontLoad;
-    const rearGrip = grip * (1 - frontLoad) * lerp(1, spec.tractionLoss, car.drift);
-    const brake = braking ? -sign(car.speed) * spec.brakeForce * roadGrip * (1 - 0.07 * ice) : 0;
-    const frontDrive = clamp(brake * spec.brakeBias, -frontGrip, frontGrip);
-    const torque = spec.acceleration[car.gear] * (car.shiftDelay ? 0.56 : 1);
-    const cornering = smooth((abs(car.steer) - 0.48) / 0.52) * (1 - car.drift);
-    const pull = pedal * (pedal > 0 ? torque * (1 - 0.57 * cornering) : 5.8);
-    const request = braking ? brake * (1 - spec.brakeBias) : pull;
-    const rearDrive = handbrake
-      ? -sign(car.speed) * rearGrip * 0.93
-      : clamp(request, -rearGrip * 0.92, rearGrip * 0.84);
+    const { front, x, arm } = wheel;
+    const s = front ? motion.sin : 0;
+    const c = front ? motion.cos : 1;
+    const forward = motion.forward - x * car.yawRate;
+    const right = motion.right + arm * car.yawRate;
+    const rolling = forward * c + right * s;
+    const lateral = right * c - forward * s;
+    const bias = front ? spec.tractionBias : 1 - spec.tractionBias;
+    const surface = road * lerp(1, spec.pavement / spec.tarmac, wheel.curb);
+    let grip = 5 * spec.traction * bias * surface * wheel.load;
+    if (wheel.state !== 'rolling' && wheel.state !== 'air') grip *= spec.tractionLoss;
+    if (wheel.state === 'spinning') grip *= 1 - 0.2 * abs(motion.pedal);
 
-    const forward = car.speed * cos(slip);
-    const sideways = -car.speed * sin(slip);
-    const frontSlip = sideways + frontArm * car.yawRate - forward * tan(steerAngle);
-    const rearSlip = sideways - rearArm * car.yawRate;
-    const front = cornerForce(frontSlip, forward, frontLoad * 147, frontGrip, frontDrive);
-    const rear = cornerForce(rearSlip, forward, (1 - frontLoad) * 188, rearGrip, rearDrive);
-    return {
-      lateral: front + rear,
-      longitudinal: frontDrive + rearDrive,
-      yawTorque: frontArm * front - rearArm * rear,
-      rearSlip,
-    };
+    const driven = front && motion.thrust !== 0;
+    const biasBrake = front ? spec.brakeBias : 1 - spec.brakeBias;
+    const brake = 2 * biasBrake * spec.brakeForce * motion.brake;
+    const locked = (!front && motion.handbrake) || brake > grip;
+    const resistance = motion.pedal ? 0 : (0.9 * 2500) / spec.mass;
+    const slow = max(brake, resistance);
+    const stop = -rolling * motion.correction;
+    let push = driven ? motion.thrust : locked ? stop : clamp(stop, -slow, slow);
+    let turn = -lateral * motion.correction;
+    if (driven) turn = clamp(turn, -grip, grip);
+    const demand = hypot(push, turn);
+    let state = locked && abs(rolling) > 0.25 ? 'locked' : 'rolling';
+    if (demand > grip) {
+      const spinning = driven && abs(push) > grip * (rolling > 7.5 ? 0.6 : 0.3);
+      if (state !== 'locked') state = spinning && motion.pedal > 0 ? 'spinning' : 'skidding';
+      const scale = grip / demand;
+      push *= scale;
+      turn *= scale;
+    }
+    wheel.state = state;
+    const scrub = state === 'locked' ? abs(rolling) : abs(lateral);
+    const spin = state === 'spinning' ? smooth((demand / max(0.01, grip) - 1) * 2) : 0;
+    const slip = max(spin, smooth((scrub - 1.6) / 7));
+    wheel.slip = lerp(wheel.slip, slip, 1 - exp(-dt * (slip > wheel.slip ? 20 : 10)));
+    car.wheelSpin = max(car.wheelSpin, spin);
+    car.tireSlip = max(car.tireSlip, wheel.slip);
+
+    // All four contacts see the same pre-impulse velocity. The effective mass
+    // for rotation depends on the force direction and its lever about the body.
+    const sideForce = c * turn + s * push;
+    const driveForce = c * push - s * turn;
+    const moment = arm * sideForce - x * driveForce;
+    const lever = (wheel.z * sideForce - x * driveForce) / max(1e-8, hypot(push, turn));
+    const inverseInertia = 1 / (spec.turnMass / spec.mass + lever * lever + spec.centerHeight ** 2);
+    motion.side += sideForce;
+    motion.drive += driveForce;
+    motion.yaw += moment * inverseInertia;
+    car.leanV += sideForce * spec.centerHeight * inverseInertia * dt;
+    car.pitchV += driveForce * spec.centerHeight * inverseInertia * dt;
+  }
+
+  function setVelocity(car, right, forward) {
+    const speed = hypot(right, forward);
+    const direction = forward < 0 ? -1 : 1;
+    car.speed = speed * direction;
+    car.heading = car.yaw + (speed ? atan2(right * direction, abs(forward)) : 0);
   }
 
   function step(car, controls, surface, dt) {
+    if (dt <= 0) return;
     const spec = car.handling;
-    const { throttle = 0, reverse = 0, handbrake = false, nitro = false } = controls;
-    const speed = abs(car.speed);
-    const slip = car.yaw - car.heading;
-    const pedal = throttle - reverse;
-    const braking = pedal * car.speed < 0 || (throttle > 0 && reverse > 0);
-    car.brake = Number(handbrake || braking);
-    transmission(car, throttle, dt);
-    if (!reverse) car.hold = 0;
-    if (car.hold > 0) {
-      car.hold -= dt;
-      stop(car);
-      return;
-    }
-
-    const steerAngle = steering(car, controls, speed, slip, dt);
-    const fast = smooth((car.speed - 5) / 6);
-    updateDrift(car, controls, fast, braking, dt);
-
-    const { lateral, longitudinal, yawTorque, rearSlip } = axleForces(
-      car,
-      steerAngle,
-      slip,
+    const { throttle = 0, reverse = 0, turn = 0, handbrake = false, nitro = false } = controls;
+    const { rain = 0, ice = 0, grade = 0 } = surface;
+    const before = car.speed;
+    const angle = car.heading - car.yaw;
+    const forward = before * cos(angle);
+    const right = before * sin(angle);
+    const input = throttle - reverse;
+    const opposing = input * forward < 0 && abs(forward) >= 0.5;
+    const hold = throttle > 0.59 && reverse > 0.59 && abs(forward) < 0.5;
+    const pedal = opposing || hold ? 0 : input;
+    const brake = hold ? 1 : opposing ? abs(input) : 0;
+    car.throttle = abs(pedal);
+    car.brake = handbrake ? 1 : brake;
+    steering(car, turn, handbrake, forward, right, dt);
+    const contacts = Suspension.support(car, dt);
+    const driven = car.wheels[0].compression > 0 || car.wheels[1].compression > 0;
+    const motion = {
+      forward,
+      right,
       pedal,
-      braking,
+      brake,
       handbrake,
-      surface,
-    );
-    const thrust = longitudinal + (nitro ? 14 : 0);
-    const overrun = !pedal && !handbrake ? smooth(speed / 10) * 1.65 : 0;
-    const drag = 0.56 + speed * speed * (throttle ? 0.00315 : 0.0056) + overrun;
-    const hill = speed > 0.4 ? 9.81 * sin(surface.grade ?? 0) * cos(car.heading) : 0;
-    const slidePower = !braking && !handbrake ? car.drift * throttle : 0;
-    const scrub = lateral * sin(slip);
-    const acceleration = thrust * cos(slip) - scrub + max(0, scrub) * 0.57 * slidePower - hill;
-    const previousSpeed = car.speed;
-    const nextSpeed = previousSpeed + acceleration * dt;
-    if ((braking || handbrake) && speed <= abs(acceleration) * dt + 0.15) {
-      stop(car);
-      if (reverse && !throttle && !handbrake) car.hold = 0.35;
-      return;
-    }
-    const rolling = sign(nextSpeed) * max(0, abs(nextSpeed) - drag * dt);
-    car.speed = clamp(rolling, -spec.reverseLimit, spec.speedLimit);
-    const actual = (car.speed - previousSpeed) / dt;
-    car.acceleration = lerp(car.acceleration, actual, 1 - exp(-9 * dt));
+      sin: sin(car.steerAngle),
+      cos: cos(car.steerAngle),
+      thrust: Transmission.drive(car, forward, pedal, nitro, driven, dt),
+      correction: 1 / (dt * max(1, contacts)),
+      drive: 0,
+      side: 0,
+      yaw: 0,
+    };
+    car.wheelSpin = car.tireSlip = 0;
+    const road = lerp(spec.tarmac * (1 - 0.12 * rain), spec.winter, ice);
+    for (const wheel of car.wheels) tire(car, wheel, motion, road, dt);
 
-    // At walking speed the geometric steering model avoids dividing by very
-    // small velocities. Above it the front and rear moments steer the body.
-    const dynamic = smooth((speed - 3) / 5);
-    const yawAcceleration = yawTorque / spec.yawInertiaPerMass;
-    const bicycleRate = (car.speed * tan(steerAngle)) / spec.wheelbase;
-    const transverse = thrust * sin(slip) + lateral * cos(slip);
-    const releasing = 1 - smooth(abs(car.steer) / 0.55);
-    const turnRate =
-      (transverse / (sign(car.speed || 1) * max(3, speed))) *
-      (1 - releasing * smooth(abs(slip) / 0.16) * 0.86);
-    // Help the driver hold a slide on digital controls. Lifting restores grip,
-    // countersteering can carry the rotation through into the next corner.
-    const desiredSlip = (spec.driftAngle + (handbrake ? 0.05 : 0)) * car.steer * car.drift;
-    const stability = max(car.drift, smooth((abs(slip) - 0.09) / 0.24));
-    const correction =
-      (desiredSlip - slip) * (14 + 58 * stability) + (turnRate - car.yawRate) * (4 + 8.5 * stability);
-    const damping = 0.55 + 7 * releasing * (1 - stability);
-    const freeYaw = car.yawRate + (yawAcceleration + correction - damping * car.yawRate) * dt;
-    car.yawRate = lerp(bicycleRate, freeYaw, dynamic);
+    const drag = (1 - (abs(before) * spec.drag) / 50) ** (dt * 50);
+    const hill = contacts ? Suspension.gravity * sin(grade) * cos(car.yaw) : 0;
+    const along = forward * drag + (motion.drive - hill) * dt;
+    const across = right * drag + motion.side * dt;
+    setVelocity(car, across, along);
+    if ((!pedal && abs(car.speed) < 0.08) || (input * forward < 0 && abs(car.speed) < 0.5)) {
+      car.speed = 0;
+      car.heading = car.yaw;
+    }
+    car.yawRate = car.yawRate * 0.99 ** (50 * dt) + motion.yaw * dt;
     car.yaw += car.yawRate * dt;
-    car.heading = lerp(car.yaw, car.heading + turnRate * dt, dynamic);
-    car.sliding = smooth((abs(car.yaw - car.heading) - 0.075) / 0.43) * fast;
-    // Rubber, skid marks and spray all respond to the same rear contact patch.
-    const scrubSpeed = handbrake ? max(speed * 0.65, abs(rearSlip)) : abs(rearSlip);
-    const spin = throttle * smooth((car.acceleration - 6) / 4) * (1 - smooth((speed - 3) / 7));
-    const skid = smooth((scrubSpeed - 2.4) / 8.6) * smooth(speed / 10);
-    const tireSlip = max(0.55 * spin, skid * max(car.brake, car.drift, car.sliding));
-    car.tireSlip = lerp(car.tireSlip, tireSlip, 1 - exp(-dt * (tireSlip > car.tireSlip ? 20 : 10)));
+    Suspension.integrate(car, dt);
+    const longitudinal = (along - forward) / dt;
+    car.acceleration = lerp(car.acceleration, longitudinal, 1 - exp(-dt * 9));
+    const rearSlip = max(car.wheels[2].slip, car.wheels[3].slip);
+    car.sliding =
+      smooth((abs(car.yaw - car.heading) - 0.075) / 0.43) * rearSlip * smooth((car.speed - 3) / 6);
   }
 
-  return { createVehicle, resetMotion, stop, step };
+  return { createVehicle, resetMotion, stop, step, setVelocity };
 })();

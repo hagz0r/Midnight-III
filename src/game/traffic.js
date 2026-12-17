@@ -64,9 +64,8 @@ function createTraffic({ taxi, trafficState, session, trip, bonus }, audio, race
     if (!session.running) return;
     let p = penetration({ x: taxi.x, z: taxi.z, r: taxi.yaw, h: taxi.elevation }, t);
     if (!p) return;
-    const [depth, i, j] = p;
-    const otherSpeed = (t.v || 0) * (i * sin(t.r) + j * cos(t.r));
-    const closing = resolveContact(taxi, i, j, otherSpeed);
+    const [depth, i, j, contact] = p;
+    const closing = resolveContact(taxi, i, j, contact, t);
     taxi.x += i * depth;
     taxi.z += j * depth;
     if (closing > 1.3) dent(closing, i, j);
@@ -224,6 +223,7 @@ function createTraffic({ taxi, trafficState, session, trip, bonus }, audio, race
       const [x, z, r, h] = racerPosition(session.race, session.race.meters);
       competitive = { x, z, r, h, v: session.race.velocity, id: 5 };
       driverContact(competitive);
+      session.race.velocity = competitive.v;
     }
     for (const t of all) {
       const ax = sin(t.r),
@@ -265,9 +265,9 @@ function createTraffic({ taxi, trafficState, session, trip, bonus }, audio, race
 
       t.stopping = goal < t.v - 1 || goal < 1;
       t.v = clamp(goal, max(0, t.v - dt * 10.5), t.v + dt * (2.7 + t.trait * 2));
+      driverContact(t);
       const p = t.pos + t.side * t.v * dt * (t.dir ? 1 : abs(az));
       const dest = locate(t, p);
-      driverContact(t);
       const player = { x: taxi.x, z: taxi.z, r: taxi.yaw, h: taxi.elevation };
       if (
         onCourse(dest.x, dest.z) ||
