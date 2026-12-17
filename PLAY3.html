@@ -20,7 +20,7 @@
         <div class="credit">NEW HOLLYWOOD &nbsp; / &nbsp; 02:17</div>
       </div>
       <header id="place">
-        <div id="state">TAXI</div>
+        <div id="state">TAXI</div><div id="souvenirs"></div>
         <div>
           <b id="district">Новый Голливуд</b>
           <small id="time">02:17</small>
@@ -39,7 +39,7 @@
       </button>
 
       <nav>
-        <button id="cam" title="Сменить камеру · C" aria-label="Сменить камеру">
+        <button id="cam" title="Сменить камеру · V" aria-label="Сменить камеру">
           <svg viewBox="0 0 24 24">
             <path d="M3 6h4l2-3h6l2 3h4q1 0 1 2v11H2V8q0-2 1-2Z" />
             <circle cx="12" cy="12.5" r="4" />
@@ -68,14 +68,14 @@
           </span>
           <span>
             <small>MIDNIGHT FM</small>
-            <strong id="track">Main Title</strong>
+            <strong id="track">Main Title</strong><i class="presets"></i>
           </span>
         </button>
       </div>
-      <div id="boxMirror"><canvas id="mirrorFilm" width="960" height="220"></canvas></div>
+      <div id="glassTrim" hidden></div><div id="boxMirror"><canvas id="rearGlass" width="960" height="220"></canvas><canvas id="mirrorFilm" width="960" height="220"></canvas></div>
       <div id="prompt" hidden></div>
       <div id="dash">
-        <canvas id="dial" width="440" height="440"></canvas>
+        <canvas id="dial" width="566" height="440"></canvas>
         <div id="flowBar">
           <span id="flowLabel">FLOW</span>
           <div><i id="heat"></i></div>
@@ -153,7 +153,7 @@
           держи газ. Перекладка повышает множитель. Выровняй машину, чтобы сохранить очки.
         </small>
         <label>
-          Зеркало · V
+          Зеркало · J
           <input id="mirrorCheck" type="checkbox" checked />
         </label>
         <label>
@@ -206,8 +206,8 @@
           <b>Shift</b>
         </div>
         <div class="controls">
-          Камера / фары
-          <b>C / L</b>
+          Назад / камера / фары
+          <b>C / V / L</b>
         </div>
         <div class="controls">
           Радио / звук

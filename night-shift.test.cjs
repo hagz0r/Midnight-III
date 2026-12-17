@@ -20,6 +20,10 @@ test('one full shift, 25 different fares and 28 cast members', () => {
     assert.ok(trip.target);
     const picked=trip.waiting[0].id;
     [taxi.x,taxi.z]=trip.target;
+    tick(10);
+    assert.ok(!trip.riding);
+    trip.call=trip.target;
+    trip.callTime=session.time;
     tick(40);
     assert.ok(trip.riding);
     assert.equal(trip.guest,picked);
