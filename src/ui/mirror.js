@@ -43,7 +43,7 @@ function createMirror({ camera, session, trip, taxi, weather }, stories) {
   ];
   const rows=[6,125,242,367,485,605,729,852,971,1082];
   const layer=buffer(240,220), mask=layer.createLinearGradient(0,0,240,0);
-  for(const [x,a] of [[0,0],[.16,0],[.29,1],[.71,1],[.84,0],[1,0]])
+  for(const [x,a] of [[0,0],[.20,0],[.25,.45],[.31,1],[.69,1],[.75,.45],[.80,0],[1,0]])
     mask.addColorStop(x,'rgba(0,0,0,'+a+')');
   function passenger(id,t){
     if(!cast[id]) return;
@@ -90,10 +90,15 @@ function createMirror({ camera, session, trip, taxi, weather }, stories) {
     layer.globalCompositeOperation='destination-in';
     layer.fillStyle=mask;layer.fillRect(0,0,240,220);
     g.save();
-    g.translate(686+sin(t*.71+id)*3-taxi.steer*6,109+sin(age*2.5)*2+camera.impact*12);
+    g.translate(701+sin(t*.71+id)*5-taxi.steer*6,109+sin(age*2.5)*2+camera.impact*12);
     g.rotate(.015*sin(t+id)-taxi.steer*.035+(speaking ? .012*sin(age*7):0));
     g.globalAlpha=clamp(age*3);
-    g.drawImage(layer.canvas,-120,-110);
+    // Move in to the face, feather toward the pillars, keep the eyes in frame.
+    const breath=1+.014*sin(age*2.8+id);
+    const scaleX=(wide?1.88:2.04)*breath;
+    const scaleY=(wide?1.57:1.43)*breath;
+    g.scale(scaleX,scaleY);
+    g.drawImage(layer.canvas,-120,-108);
     g.restore();
   }
   let previous=-1, startled=0;
