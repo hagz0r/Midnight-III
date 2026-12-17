@@ -76,7 +76,7 @@ function createGameState() {
       flock: null,
       snow: 0,
       hollywood: 1,
-      wetRoad: 1,
+      wetRoad: Roads.wetness[0],
       icyRoad: 0,
       summer: 0,
       anime: 0,

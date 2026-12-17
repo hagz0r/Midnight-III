@@ -75,13 +75,15 @@ const Roads = (() => {
   }
   const snapRoad = (v) => 128 * Math.round(v / 128);
   function driftPark(region) {
-    return { region, z: region * span, halfSize: 128, radius: 30 };
+    return { region, z: region * span, halfSize: 128, radius: 30, rain: wetness[region] };
   }
   function slope(z) {
     return Math.atan((warp(z + 0.1) - warp(z - 0.1)) * 5);
   }
 
-  const wetness = [1, 0, 0.75, 0, 0, 0, 0, 0];
+  // Physical WetRoads fraction, independent of the director's rain density.
+  // Light rain in Hollywood, residual moisture in Kowloon. 1 is fully saturated.
+  const wetness = [0.35, 0, 0.2, 0, 0, 0, 0, 0];
   const level = [0, 0, 1];
   function curbHeight(x, z) {
     const u = x - warp(z);
@@ -104,7 +106,7 @@ const Roads = (() => {
   function sample(x, z, viaduct, practice) {
     const u = x - warp(z);
     const region = practice ? practice.region : districtNo(round(u / span), round(z / span));
-    const rain = wetness[region];
+    const rain = practice?.rain ?? wetness[region];
     const winter = region === 4;
     let material = winter ? 'SNOW' : 'TARMAC';
     if (practice) return { height: 0, normal: level, curb: 0, material, rain };

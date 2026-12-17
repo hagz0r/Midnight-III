@@ -25,7 +25,7 @@ const Transmission = (() => {
       const end = lerp(offset, limit, gear / count);
       const up = gear === count ? limit : lerp(start, end, changeUpRatio);
       const lowGear = count > 1 ? (count - gear) / (count - 1) : 0;
-      ratios.push({ down, up, gain: 1 + spec.gearBoost * lowGear ** 2 });
+      ratios.push({ down, up, end, gain: 1 + spec.gearBoost * lowGear ** 2 });
       down = lerp(start, end, 0.42);
       start = end;
     }
@@ -39,11 +39,14 @@ const Transmission = (() => {
     };
   }
 
-  function reset(car) {
+  function reset(car, idling) {
+    const { ratios, idleRange } = car.handling;
     car.gear = 1;
     car.shiftDelay = 0;
-    car.revs = 0;
-    car.driveLoad = 0;
+    // At rest the rev fraction is constant and the inertia filter converges
+    // to unity. A parked player taxi has already reached that state.
+    car.revs = idling ? idleRange / (ratios[1].up + idleRange) : 0;
+    car.driveLoad = idling ? 1 : 0;
   }
 
   function drive(car, velocity, pedal, nitro, grounded, ticks) {
@@ -79,11 +82,15 @@ const Transmission = (() => {
     return thrust * car.driveLoad;
   }
 
-  // Audio telemetry only. Wheel spin and the displayed RPM never feed the gearbox.
+  // AEVehicleAudioEntity uses the full gear range, not the earlier shift
+  // threshold used by engine inertia. This drives sound only.
   function updateRPM(car, grounded, dt) {
-    const { idleRange } = car.handling;
-    const engagement = grounded ? min(1, abs(car.speed) / idleRange) : 1;
-    const rpm = 890 + 5180 * clamp(car.revs) * engagement + car.throttle * (310 + 1080 * car.wheelSpin);
+    const { ratios, reverseLimit } = car.handling;
+    const { down, end } = ratios[car.gear];
+    const speed = abs(VehicleBody.forwardSpeed(car));
+    const ratio = car.gear ? (speed - down) / (end - down) : speed / reverseLimit;
+    const revs = grounded ? clamp(ratio) : clamp(car.revs);
+    const rpm = 890 + 5180 * revs + car.throttle * (310 + 1080 * car.wheelSpin);
     car.engineRPM = lerp(car.engineRPM, min(7040, rpm), 1 - Math.exp(-dt * 13));
   }
 

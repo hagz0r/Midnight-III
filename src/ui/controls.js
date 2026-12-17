@@ -124,16 +124,11 @@ function bindControls(
     ArrowDown: 'KeyS',
     ShiftRight: 'ShiftLeft',
   };
-  function press(key) {
-    session.down[key] = 1;
-    // Keep handbrake taps that begin and end between animation frames.
-    if (key === 'Space') session.down.handbrakeTap = true;
-  }
   addEventListener('keydown', (e) => {
     if (art.preview) return;
     if (e.metaKey || e.altKey || e.ctrlKey) return;
     let k = keys[e.code] || e.code;
-    if (['Space', 'KeyW', 'KeyS', 'KeyA', 'KeyD', 'ShiftLeft'].includes(k)) e.preventDefault();
+    if (driveKeys.has(k)) e.preventDefault();
     if (e.repeat) return;
     if (camera.shooting || camera.albumOpen) {
       photoKey(k);
@@ -206,11 +201,11 @@ function bindControls(
       run();
       nextDJ();
     }
-    if (['KeyA', 'KeyD', 'KeyW', 'KeyS', 'KeyQ', 'KeyE', 'Space', 'ShiftLeft', 'Enter'].includes(k)) run();
-    press(k);
+    if (driveKeys.has(k) || ['KeyQ', 'KeyE', 'Enter'].includes(k)) run();
+    setControl(session.down, k, 1, e.timeStamp);
   });
   addEventListener('keyup', (e) => {
-    session.down[keys[e.code] || e.code] = 0;
+    setControl(session.down, keys[e.code] || e.code, 0, e.timeStamp);
   });
   addEventListener('blur', () => {
     session.down = {};
@@ -221,14 +216,14 @@ function bindControls(
     b.onpointerdown = (e) => {
       b.setPointerCapture(e.pointerId);
       run();
-      press(b.dataset.key);
+      setControl(session.down, b.dataset.key, 1, e.timeStamp);
       b.classList.add('pressed');
     };
     b.onlostpointercapture =
       b.onpointercancel =
       b.onpointerup =
-        () => {
-          session.down[b.dataset.key] = 0;
+        (e) => {
+          setControl(session.down, b.dataset.key, 0, e.timeStamp);
           b.classList.remove('pressed');
         };
   }

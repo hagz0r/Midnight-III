@@ -61,10 +61,10 @@ function startGame(canvas) {
     renderer.render(0);
   });
 
-  function simulate(dt) {
+  function simulate(dt, now) {
     session.time += dt;
     city.update(taxi.x, taxi.z, session.practice);
-    const alpha = driving.update(dt, traffic.advance, session.running);
+    const alpha = driving.update(dt, traffic.advance, session.running, now);
     if (session.running) {
       races.sprint(dt);
       fares.jobs(dt);
@@ -73,8 +73,8 @@ function startGame(canvas) {
     if (session.running) rewards.momentum(dt);
   }
 
-  function draw(dt) {
-    if (!state.art.preview) simulate(dt);
+  function draw(dt, now) {
+    if (!state.art.preview) simulate(dt, now);
     driving.sampleView(camera.cut);
     climate(dt);
     rig.update(dt);
@@ -92,18 +92,24 @@ function startGame(canvas) {
   let elapsed = 0;
   let frames = 0;
 
+  document.addEventListener('visibilitychange', () => {
+    previous = performance.now();
+  });
+
   function frame(now) {
     const interval = (now - previous) / 1000;
     previous = now;
-    const dt = GameMath.clamp(interval, 0, 0.066);
+    // Let the fixed-step simulation catch up on slow frames. Bound long stalls
+    // so the car cannot jump across an intersection after a suspended tab.
+    const dt = GameMath.clamp(interval, 0, 5 * VehiclePhysics.stepSeconds);
     if (!document.hidden && camera.shooting) {
       anime.update(0);
       renderer.render(0);
       photoMode.processShot();
     } else if (!document.hidden && state.art.preview) {
-      draw(dt);
+      draw(dt, now);
     } else if (!document.hidden && !session.paused) {
-      draw(dt);
+      draw(dt, now);
       if (!session.hidden) dashboard();
 
       if (interval > 0 && interval < 0.4) {

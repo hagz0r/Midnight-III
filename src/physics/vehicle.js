@@ -53,7 +53,7 @@ const VehiclePhysics = (() => {
   });
 
   function stop(car) {
-    car.speed = car.yawRate = car.acceleration = 0;
+    car.speed = car.yawRate = car.acceleration = car.lateralAcceleration = 0;
     car.friction = null;
     car.heading = car.yaw;
     car.sliding = car.tireSlip = car.wheelSpin = 0;
@@ -66,11 +66,11 @@ const VehiclePhysics = (() => {
       wheel.state = 'rolling';
       wheel.beforeLift = 'rolling';
     }
-    Transmission.reset(car);
   }
 
-  function resetMotion(car) {
+  function resetMotion(car, idling = true) {
     stop(car);
+    Transmission.reset(car, idling);
     Suspension.reset(car);
     car.engineRPM = 890;
     car.brake = car.nitroCooldown = 0;
@@ -206,7 +206,7 @@ const VehiclePhysics = (() => {
       elevation: 0,
       deckSlope: 0,
     };
-    resetMotion(car);
+    resetMotion(car, false);
     return car;
   }
 
@@ -422,6 +422,7 @@ const VehiclePhysics = (() => {
     const body = VehicleBody.read(car);
     const { spec } = body;
     const before = dot(body.move, body.forward);
+    const sideBefore = dot(body.move, body.right);
     const brake = controls(car, input, before, ticks);
     if (!car.npc && !car.contacts) airControl(body, input, ticks);
     sandResistance(car, body, ticks);
@@ -456,8 +457,13 @@ const VehiclePhysics = (() => {
 
     const next = VehicleBody.integrate(car, body, ticks, surface.collide);
     rotateWheels(car, motion);
+    // Both samples use the same axes. A spinning car in the air changes its
+    // orientation without applying a cornering force to the driver.
     const longitudinal = ((dot(body.move, body.forward) - before) * frequency) / dt;
-    car.acceleration = lerp(car.acceleration, longitudinal, 1 - exp(-dt * 9));
+    const lateral = ((dot(body.move, body.right) - sideBefore) * frequency) / dt;
+    const response = 1 - exp(-dt * 9);
+    car.acceleration = lerp(car.acceleration, longitudinal, response);
+    car.lateralAcceleration = lerp(car.lateralAcceleration, lateral, response);
     const rearSlip = max(car.wheels[2].slip, car.wheels[3].slip);
     car.sliding =
       smooth((abs(car.yaw - car.heading) - 0.075) / 0.43) * rearSlip * smooth((car.speed - 3) / 6);

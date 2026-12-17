@@ -97,6 +97,39 @@ test('spring response and FOV agree at 30, 60 and 120 fps', () => {
   }
 });
 
+test('chase follows the travelled arc, settles on exit and resets after teleporting', () => {
+  function corner(fps, direction, mode) {
+    const { taxi, camera, advance, step } = simulation();
+    camera.mode = mode;
+    taxi.speed = 25;
+    const yawRate = direction * 0.65;
+    for (let i = 1; i <= fps; i++) {
+      taxi.yaw = taxi.heading = (yawRate * i) / fps;
+      taxi.x = ((1 - Math.cos(taxi.yaw)) * taxi.speed) / yawRate;
+      taxi.z = (Math.sin(taxi.yaw) * taxi.speed) / yawRate;
+      step(1 / fps);
+    }
+    const lag = direction * (taxi.yaw - camera.camYaw);
+    for (let i = 0; i < 2 * fps; i++) {
+      taxi.x += (Math.sin(taxi.yaw) * taxi.speed) / fps;
+      taxi.z += (Math.cos(taxi.yaw) * taxi.speed) / fps;
+      step(1 / fps);
+    }
+    assert.ok(Math.abs(camera.camYaw - taxi.yaw) < 0.012);
+    taxi.x += 2000;
+    taxi.yaw = taxi.heading = -1;
+    camera.cut = true;
+    advance(0.1, fps);
+    assert.equal(camera.camYaw, -1);
+    return lag;
+  }
+  const lag = corner(60, 1, 0);
+  assert.ok(lag > 0.25 && lag < 0.42);
+  for (const fps of [30, 120, 144]) assert.ok(Math.abs(corner(fps, -1, 0) - lag) < 0.01);
+  assert.ok(corner(60, 1, 2) < lag);
+  assert.equal(corner(60, 1, 3), 0);
+});
+
 test('contact normals drive direction, severity, blink timing and cooldown', () => {
   function peak(speed, x, z) {
     const sim = simulation();
@@ -206,7 +239,7 @@ test('each district reaches its own profile in 1.5 s, including interrupted tran
   assert.equal(weather.mono, 1);
   assert.equal(weather.snow + weather.rain, 0);
   assert.equal(weather.region, 0);
-  assert.equal(weather.wetRoad, 1);
+  assert.equal(weather.wetRoad, roads.wetness[0]);
   assert.equal(weather.icyRoad, 0);
 });
 

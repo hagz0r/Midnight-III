@@ -25,6 +25,7 @@ for (const file of [
   'world/districts',
   'world/roads',
   'core/state',
+  'game/session',
   'game/driving',
   'game/traffic-driver',
   'game/traffic',
@@ -33,7 +34,7 @@ for (const file of [
   const filename = path.join(__dirname, '../src', file + '.js');
   vm.runInContext(fs.readFileSync(filename, 'utf8'), context, { filename });
 }
-const { createVehicle, step, resetMotion, stepSeconds } = vm.runInContext('VehiclePhysics', context);
+const { createVehicle, step, stop, resetMotion, stepSeconds } = vm.runInContext('VehiclePhysics', context);
 const roads = vm.runInContext('Roads', context);
 const { createDriftScore } = context;
 const { VehicleBody, VehicleHull, VehicleCollision } = vm.runInContext(
@@ -134,6 +135,27 @@ test('TAXI launch follows the reference inertia and gear sequence at two ticks p
     close(car.z, distance, 0.0001);
     close(car.driveLoad, load);
   }
+});
+
+test('spawning and passenger stops launch like a taxi left idling in first gear', () => {
+  const idle = createVehicle();
+  drive(idle, 3, {});
+  drive(idle, 0.4, { throttle: 1 });
+  const state = context.createGameState();
+  const { taxi, session, trip } = state;
+  const driving = context.createDriving(state, { playFX() {} }, {}, { near: [] });
+  context.createLifecycle(state, {}, { resetJob() {} }, {}, () => {}, {}, driving);
+  session.down.KeyW = 1;
+  driving.update(0.4);
+  close(taxi.speed, idle.speed, 0.002);
+  assert.ok(taxi.speed * 3.6 > 14);
+  stop(taxi);
+  trip.boarding = 1.47;
+  driving.update(trip.boarding);
+  assert.equal(taxi.speed, 0);
+  trip.boarding = 0;
+  driving.update(0.4);
+  close(taxi.speed, idle.speed, 0.002);
 });
 
 test('reverse input brakes above 0.5 m/s and wet asphalt and snow both extend braking distance', () => {
@@ -253,6 +275,24 @@ test('a keyboard nudge trims the course without carrying on into a full turn', (
   }
 });
 
+test('a powered turn at 100 km/h loads the outside tyres even in Hollywood rain', () => {
+  const state = context.createGameState();
+  const { taxi, session } = state;
+  session.practice = roads.driftPark(0);
+  const driving = context.createDriving(state, { playFX() {} }, {}, { near: [] });
+  resetMotion(taxi);
+  session.down.KeyW = 1;
+  for (let i = 0; i < 175 && taxi.speed * 3.6 < 100; i++) driving.update(stepSeconds);
+  close(taxi.speed * 3.6, 100, 0.5);
+  session.down.KeyD = 1;
+  driving.update(1);
+  const [fl, fr, rl, rr] = taxi.wheels;
+  assert.ok(fl.rain > 0 && fl.rain < 1);
+  assert.ok(fl.load > fr.load && rl.load > rr.load);
+  assert.ok(taxi.lateralAcceleration > 0 && taxi.lean > 0);
+  assert.ok(taxi.heading > 0.62 && taxi.heading < 0.72);
+});
+
 test('one second of steering reproduces the wet-road C++ trajectory at speed and under nitro', () => {
   // The chase camera includes the pitch impulse on the first upshift. The cockpit skips it.
   for (const [kmh, turn, nitro, camera, x, z, yaw, heading, speed] of [
@@ -268,6 +308,7 @@ test('one second of steering reproduces the wet-road C++ trajectory at speed and
     const state = context.createGameState();
     const { taxi, session } = state;
     session.practice = roads.driftPark(0);
+    session.practice.rain = 1; // Fully saturated asphalt in the C++ fixture.
     taxi.speed = kmh / 3.6;
     state.camera.mode = camera;
     session.down = { KeyW: 1, KeyD: +(turn > 0), KeyA: +(turn < 0), ShiftLeft: +nitro };
@@ -354,16 +395,52 @@ test('a handbrake tap between frames is consumed once and does not latch a drift
   const { taxi, session } = state;
   session.practice = roads.driftPark(0);
   taxi.speed = 20;
-  session.down = { KeyW: 1, KeyD: 1, handbrakeTap: true };
+  session.down = { KeyW: 1, KeyD: 1 };
+  context.setControl(session.down, 'Space', 1, 5);
+  context.setControl(session.down, 'Space', 0, 17);
   const driving = context.createDriving(state, { playFX() {} }, {}, { near: [] });
-  driving.update(stepSeconds / 2);
-  assert.equal(session.down.handbrakeTap, true);
-  driving.update(stepSeconds / 2);
+  driving.update(stepSeconds / 2, null, true, 20);
+  assert.equal(taxi.brake, 0);
+  driving.update(stepSeconds / 2, null, true, 40);
   assert.equal(taxi.brake, 1);
   assert.equal(taxi.wheels[2].state, 'locked');
   for (let i = 0; i < 16; i++) driving.update(1 / 30);
   assert.equal(taxi.brake, 0);
   assert.ok(taxi.speed > 18 && taxi.sliding < 0.01);
+});
+
+test('short steering and pedal taps belong to their own physics steps even on a slow frame', () => {
+  function run(frames) {
+    const state = context.createGameState();
+    const { taxi, session } = state;
+    session.practice = roads.driftPark(0);
+    taxi.speed = 20;
+    const driving = context.createDriving(state, { playFX() {} }, {}, { near: [] });
+    for (const [key, time] of [
+      ['KeyW', 10],
+      ['KeyD', 52],
+      ['KeyA', 91],
+      ['KeyS', 130],
+    ]) {
+      context.setControl(session.down, key, 1, time);
+      context.setControl(session.down, key, 0, time + 9);
+    }
+    const samples = [];
+    let elapsed = 0;
+    for (const ms of frames) {
+      elapsed += ms;
+      driving.update(ms / 1000, () => samples.push([taxi.pedal, taxi.steer, taxi.brake]), true, elapsed);
+    }
+    return samples;
+  }
+  const slow = run([200]);
+  assert.deepEqual(run([11, 12, 31, 39, 40, 4, 17, 26, 20]), slow);
+  assert.deepEqual(slow[0], [1, 0, 0]);
+  assert.deepEqual(slow[1], [0, 0.4, 0]);
+  close(slow[2][1], -0.16);
+  assert.equal(slow[3][2], 1);
+  assert.equal(slow[4][2], 0);
+  close(slow[4][1], -0.16 * 0.6 ** 2);
 });
 
 test('render interpolation samples a separate pose and leaves the next suspension step intact', () => {

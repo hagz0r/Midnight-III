@@ -216,7 +216,7 @@ function createAudio(state) {
       'boost',
       'bandpass',
     );
-    const lateralLoad = smooth((abs(taxi.yawRate) * s - 9) / 17);
+    const lateralLoad = smooth((abs(taxi.lateralAcceleration) - 9) / 17);
     const slip = taxi.tireSlip;
     const squeal = clamp(0.15 * lateralLoad + 0.62 * slip + 0.15 * slide + taxi.brake * 0.1 * motion);
     bed(

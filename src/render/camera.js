@@ -3,7 +3,7 @@
 const CameraModes = ['Погоня', 'Обзор сверху', 'Низкая камера', 'За рулём'];
 
 function createCameraRig({ camera, session, taxi, weather, art }) {
-  const { abs, sin, exp, max, min, PI } = Math;
+  const { abs, atan2, cos, sin, exp, max, min, PI } = Math;
   const { clamp, lerp, smooth } = GameMath;
   const degrees = PI / 180;
   const springs = new Map();
@@ -11,6 +11,47 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
   let age = 1;
   let enginePhase = 0;
   let travel = 0;
+  let lastX = taxi.x;
+  let lastZ = taxi.z;
+  let orbitSpeed = 0;
+
+  // FollowCar_SA, PC Camera.cpp d896c64. The horizontal arm follows the
+  // previous target position. Body yaw is free to rotate inside that orbit.
+  function followPath(dt, reset, reduced) {
+    const dx = taxi.x - lastX;
+    const dz = taxi.z - lastZ;
+    lastX = taxi.x;
+    lastZ = taxi.z;
+    if (reset) {
+      orbitSpeed = 0;
+      camera.camYaw = taxi.yaw;
+      return;
+    }
+    if (!dt) return;
+    const ticks = dt * VehicleBody.frequency;
+    const yaw = camera.camYaw;
+    const arm = 15 * (1 - 0.35 * camera.close);
+    // Mirror travel in reverse so a three-point turn doesn't leave the
+    // camera facing the grille when the player pulls away again.
+    const direction = taxi.gear === 0 ? -1 : 1;
+    const side = direction * (dx * cos(yaw) - dz * sin(yaw));
+    const along = direction * (dx * sin(yaw) + dz * cos(yaw));
+    const turn = atan2(side, arm + along);
+    const course = taxi.heading + (taxi.speed * direction < 0 ? PI : 0);
+    const error = course - yaw - turn;
+    const crossing = abs(taxi.speed * sin(error)) / VehicleBody.frequency;
+    const swing = abs(taxi.speed) > 1 ? atan2(sin(error), cos(error)) * min(1, 0.075 * ticks * crossing) : 0;
+    const target = turn + clamp(swing, -0.05 * ticks, 0.05 * ticks);
+    const rate = clamp(target / ticks, -0.2, 0.2);
+    orbitSpeed = lerp(rate, orbitSpeed, 0.85 ** ticks);
+    if (abs(orbitSpeed) < 0.0001) orbitSpeed = 0;
+    camera.camYaw += orbitSpeed * ticks;
+    const settle = reduced ? 10 : 3 * (1 - smooth(abs(taxi.speed) / 5));
+    if (settle) {
+      const gap = taxi.yaw - camera.camYaw;
+      camera.camYaw += atan2(sin(gap), cos(gap)) * (1 - exp(-dt * settle));
+    }
+  }
 
   // Exact critically damped spring for a constant target over this frame.
   function spring(key, target, frequency, dt) {
@@ -99,8 +140,9 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
     const turn = preview ? preview.turn : clamp(taxi.yawRate * 0.79, -1, 1);
     camera.turn = lerp(camera.turn, turn, 1 - exp(-dt * (abs(turn) > abs(camera.turn) ? 15 : 7)));
     const drift = spring('slide', preview ? 0 : taxi.sliding, 15, dt);
-    const lateral = lerp(turn, camera.turn, drift) * moving;
-    const inertia = profile.cameraInertia * motion * (0.28 + 0.72 * moving);
+    const load = preview ? turn : clamp(taxi.lateralAcceleration / 19, -1, 1);
+    const lateral = lerp(load, turn, 0.16 + 0.24 * drift) * smooth(velocity / 0.16);
+    const inertia = profile.cameraInertia * motion;
     const engine = taxi.engineRPM / 7000;
     enginePhase += dt * (33 + 54 * engine);
     travel += dt * velocity * taxi.handling.speedLimit;
@@ -114,18 +156,19 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
     const braking = spring('brake', max(-acceleration, 0), 16, dt);
     const pull = spring('pull', max(acceleration, 0), 9, dt);
     const pullback = driver ? 0 : drift * (0.94 + 0.42 * camera.close);
-    camera.surge = (0.38 * braking - 0.28 * pull - pullback) * inertia;
-    camera.sway = spring('lateral', -lateral * (0.44 + 0.26 * drift), 9.5, dt) * inertia;
+    camera.surge = (0.48 * braking - 0.5 * pull - pullback) * inertia;
+    camera.sway = spring('lateral', -lateral * (0.34 + 0.19 * drift), 12, dt) * inertia;
     camera.lift = (road + rumble + gust) * shake;
     camera.nod = (braking * 0.031 - pull * 0.015) * inertia + camera.lift * 0.16;
-    camera.roll = spring('drift', -lateral * (0.014 + 0.048 * drift), 10, dt) * inertia;
+    camera.roll = spring('drift', -lateral * (0.018 + 0.044 * drift), 10, dt) * inertia;
     impact(dt, profile, options);
     camera.roll = clamp(camera.roll, -6 * degrees, 6 * degrees);
 
-    // Keep the exit of a bend in view using the car's rotation and actual travel direction.
-    const lead = spring('lookAhead', lateral * (driver ? 0.07 : 0.14), 14, dt) * inertia;
-    const aim = lerp(taxi.yaw, taxi.heading, (driver ? 0.31 : 0.78) * drift) + lead;
-    camera.camYaw = lerp(camera.camYaw, aim, 1 - exp(-dt * (driver ? 28 : 13 - 3 * drift)));
+    followPath(dt, cut || driver || preview, options.reducedMotion);
+    if (driver || preview) {
+      const lead = spring('lookAhead', lateral * (driver ? 0.07 : 0.14), 14, dt) * inertia;
+      camera.camYaw += lead + (taxi.heading - taxi.yaw) * drift * 0.31;
+    }
     if (!camera.drag) {
       const look = ((session.down.KeyE || 0) - (session.down.KeyQ || 0)) * 1.51;
       camera.view = lerp(camera.view, look, 1 - exp(-dt * 7.5));
