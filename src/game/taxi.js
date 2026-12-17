@@ -68,6 +68,7 @@ function createFares({ trip, session, taxi }, audio) {
     const points = [];
     function add(u,v) {
       const a = u+warp(v), dx = a-taxi.x, dz = v-taxi.z;
+      if(Roads.crossing(Math.round(u/128),v)) return;
       if (bridgeAxis(a,v) !== null && arch(localZ(v)) > 0) return;
       const key = u+','+v;
       const pos = trip.target?.[0] === a && trip.target[1] === v ? trip.target : [a,v];
@@ -102,7 +103,7 @@ function createFares({ trip, session, taxi }, audio) {
     let q = [3, -2, 4, -4, 2, -3, 5, -5][trip.rides % 8];
     if (abs(i * span + q * 128 - sx) < 180) q = -q;
     let X = i * span + q * 128,
-      Z = (j + 1) * span + 32;
+      Z = (j + 1) * span + (districtNo(i,j+1)===1?18:32);
     trip.target = [X + warp(Z) + 5.64 + avenue(Math.round(X / 128)), Z];
     story = districtNo(i, j + 1);
     trip.stopName = stops[story] + ' · ' + names[story];

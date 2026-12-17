@@ -108,6 +108,8 @@ function createRaces({ weather, session, trip, taxi, trafficState, camera }, aud
         h = arch(localZ(v));
         if (h > 0) a += Math.sign(r.lane) * fork(localZ(v));
       }
+      const crossing=Roads.crossing(Math.round(u/128),v);
+      if(crossing && abs(delta(u))<6){a+=crossing.shift;h=crossing.h}
       let last = pts.at(-1);
       if (last) {
         let delta = hypot(a - last.a, v - last.b, h - last.h);

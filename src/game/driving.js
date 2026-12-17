@@ -143,7 +143,8 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
       taxi.deckSlope = incline(nz);
     } else {
       taxi.elevation = taxi.deckSlope = 0;
-      let sidewalk = min(abs(dx) - extX, abs(dz) - extZ);
+      const deck=Roads.crossing(Math.round((nx-warp(nz))/128),nz);
+      let sidewalk = deck && abs(nx-deck.x)<deck.half ? 0 : min(abs(dx) - extX, abs(dz) - extZ);
       let rise = smooth((sidewalk - 6.61) / 1.94);
       if (rise > 0.48 !== taxi.curbLevel > 0.48 && session.time - taxi.curbTimer > 0.37) {
         taxi.curbTimer = session.time;
@@ -156,7 +157,7 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
       taxi.elevation = (0.151 + 0.108 * weather.icyRoad) * rise;
       taxi.speed *= exp(-rise * 0.123 * dt);
       for (let tile of near) {
-        if (abs(tile.Z - nz) > 79 || abs(tile.X + warp(nz) - nx) > 91) continue;
+        if (abs(tile.Z - nz) > 108 || abs(tile.X + warp(nz) - nx) > 91) continue;
         for (let ob of tile.fixtures) {
           let hit = penetration({ x: nx, z: nz, r: taxi.yaw }, ob);
           if (!hit) continue;
@@ -166,6 +167,13 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
           const closing = resolveContact(taxi, i, j);
           if (closing > 2.5) dent(closing, i, j);
         }
+      }
+    }
+    if (taxi.viaduct===null) {
+      const i=Math.round((nx-warp(nz))/128), bridge=Roads.crossing(i,nz);
+      if(bridge && abs(nx-bridge.x)<bridge.half){
+        taxi.elevation=bridge.h;
+        taxi.deckSlope=Math.atan((Roads.crossing(i,nz+.5)?.h||0)-(Roads.crossing(i,nz-.5)?.h||0));
       }
     }
     taxi.x = nx;

@@ -10,9 +10,15 @@ function createTraffic({ taxi, trafficState, session, trip, bonus }, audio, race
   let nextBeep = 0;
   function locate(t, p = t.pos, l = t.lateral) {
     let line = 128 * t.line;
+    const deck=!t.dir && Roads.crossing(t.line,p);
+    if(deck){
+      const next=Roads.crossing(t.line,p+.5),prev=Roads.crossing(t.line,p-.5);
+      return {x:deck.x+t.side*lerp(l,1.82,deck.f),z:p,h:deck.h,
+        r:Math.atan((next?.x??line+warp(p+.5))-(prev?.x??line+warp(p-.5)))+(t.side<0?PI:0),id:t.id};
+    }
     return t.dir
       ? { x: p, z: line - t.side * l, r: t.side * PI * 0.5, id: t.id }
-      : { x: line + warp(p) + t.side * l, z: p, r: slope(p) + (t.side < 0 ? PI : 0), id: t.id };
+      : { x: line + warp(p) + t.side * l, z: p, h:0, r: slope(p) + (t.side < 0 ? PI : 0), id: t.id };
   }
   function renderVehicle(a) {
     let { x: A, z: B, r, id } = a,
@@ -20,7 +26,9 @@ function createTraffic({ taxi, trafficState, session, trip, bonus }, audio, race
       dz = taxi.z - B,
       d = hypot(dx, dz);
     if (d > 154) return;
-    trafficState.cars.push([A, B, r, id, a.h || 0, a.pitch || 0]);
+    const i=Math.round((A-warp(B))/128), deck=Roads.crossing(i,B);
+    const onDeck=deck && abs(A-deck.x)<deck.half;
+    trafficState.cars.push([A,B,r,id,onDeck?deck.h:(a.h||0),onDeck?Math.atan((Roads.crossing(i,B+.5)?.h||0)-(Roads.crossing(i,B-.5)?.h||0))*Math.sign(cos(r)):(a.pitch||0)]);
     trafficState.rumble = max(trafficState.rumble, clamp(1 - d / 14));
     let ax = sin(r),
       az = cos(r),
@@ -129,6 +137,7 @@ function createTraffic({ taxi, trafficState, session, trip, bonus }, audio, race
           if ((!dir && offset(jj) === 4) || (dir && offset(ii) === 4)) continue;
           let axis = dir ? taxi.x : taxi.z,
             wide = avenue(line);
+          if(!dir && world(line,jj)===1) wide=0;
           for (let slot = 0; slot < (wide === 6 ? 4 : wide ? 2 : 1); slot++) {
             let prefix = [dir, line, side, slot].join('_'),
               lane = wide === 6 ? 1.67 + slot * 3.34 : wide ? (slot ? 8.38 : 4.89) : 1.88;
