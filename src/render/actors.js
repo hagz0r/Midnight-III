@@ -90,7 +90,7 @@ function createActorRenderer(
   }
   function drawActors(rear = false) {
     function pose(obj, a, b, r, v = 0, h = 0, p = 0) {
-      gl.uniform4f(loc(solid, 'poseFX'), h, p, v === 1 ? taxi.lean : 0, v === 1 ? taxi.spring : 0);
+      gl.uniform4f(loc(solid, 'poseFX'), h, p, v === 1 || v === 3 ? taxi.lean : 0, v === 1 || v === 3 ? taxi.spring : 0);
       gl.uniform4f(loc(solid, 'body'), a, b, sin(r), cos(r));
       gl.uniform1i(loc(solid, 'role'), v);
       obj.draw();
@@ -144,7 +144,7 @@ function createActorRenderer(
       ...avoidTaxi(trip.exitPt[0]+i*.8,trip.exitPt[1]+(4-trip.leaving)*1.12),0));
     if (rear) return;
     pose(
-      camera.mode === 3 && !camera.shooting ? models.cockpit : carmesh,
+      camera.mode === 3 && !camera.peek && !camera.shooting ? models.cockpit : carmesh,
       taxi.x,
       taxi.z,
       taxi.yaw,
@@ -152,6 +152,11 @@ function createActorRenderer(
       taxi.elevation,
       taxi.deckSlope * cos(taxi.yaw) + taxi.pitchCar,
     );
+    if (camera.mode === 3 && !camera.peek && !camera.shooting) {
+      gl.uniform1f(loc(solid,'steering'),taxi.steer*2.55);
+      pose(models.wheel,taxi.x,taxi.z,taxi.yaw,3,taxi.elevation,
+        taxi.deckSlope*cos(taxi.yaw)+taxi.pitchCar);
+    }
     if (trip.doorOpen > 0)
       pose(
         doorPanel,

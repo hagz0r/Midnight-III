@@ -90,11 +90,11 @@ vec3 lensTint(vec3 c,vec4 drop) {
   vec3 tint;
   if(kind==1.) {
     float glint=exp(-dot(n-vec2(-.32,.49),n-vec2(-.32,.49))*35.);
-    tint=c*(1.-.34*smoothstep(.48,.86,d)) + vec3(.58,.68,.72)*glint;
+    tint=c*(1.-.34*smoothstep(.48,.86,d)) + vec3(.94,.98,1.)*glint;
     tint+=vec3(.23,.25,.24)*smoothstep(.71,.91,d)*max(0.,-n.y);
   } else if(kind==3.) tint=vec3(.81,.9,1.);
   else if(kind==4.) tint=c*.56+vec3(.31,.36,.4);
-  else if(kind==6.) tint=c*vec3(.55,.14,.12)+vec3(.17,.005,.01);
+  else if(kind==6.) tint=mix(c*vec3(.65,.055,.023)+vec3(.49,.003,.008),vec3(.012),cityB.y);
   else tint=mix(c,vec3(.23,.14,.06),kind==2.?.67:.25)+.029*n.y;
   return mix(c,tint,drop.a);
 }
@@ -108,7 +108,7 @@ void main() {
   float tunnel=motion.x*edge;
   vec4 drop=hasSurface?textureLod(surface,q,0.):vec4(0.);
   float material=floor(drop.b*8.+.5);
-  if(material==1.) q-=(drop.rg-.5)*px*21.*drop.a;
+  if(material==1.) q-=(drop.rg-.5)*px*(34.+19.*drop.a)*drop.a;
   if(glass.w>.001) {
     float road=1.-textureLod(film,q,0.).a;
     vec2 column=vec2(q.x*51.,q.y*83.-time*1.47);
@@ -146,7 +146,24 @@ void main() {
   if(vegas+summer>.001) {
     vec3 glint=source(.5-uv*.37,5.25)*.14+source(.5-uv*.18,6.)*.145;
     vec3 aureole=glow+max(halo-.36,0.)*.26+max(wide-.32,0.)*.2;
-    c+=vec3(1.4,.91,.39)*(aureole+glint)*glass.x*(vegas*(1.+shock.z)+summer*.32);
+    c+=vec3(1.4,.91,.39)*(aureole+glint)*glass.x*(vegas*(1.+shock.z)+summer*.87);
+  }
+  if(summer+bruges>.001) {
+    // Ghosts track a bright patch in the upper field, fading into shade.
+    vec2 sun=vec2(.68+.08*sin(time*.16)+motion.z*.12,.8);
+    float strength=dot(source(sun,5.),luminance);
+    vec2 ray=vec2(.5)-sun;
+    vec2 z=(q-sun)*vec2(size.x/size.y,1.);
+    vec3 wash=vec3(1.,.61,.18)*.32*exp(-3.6*length(z));
+    for(int i=1;i<=4;i++){
+      float k=float(i);
+      float r=length((q-sun-ray*k*.62)*vec2(size.x/size.y,1.));
+      wash+=mix(vec3(.35,.69,.6),vec3(.95,.36,.11),mod(k,2.))*
+        (.06*(1.-smoothstep(.026*k,.029*k,r))+.09*exp(-abs(r-.028*k)*390.));
+    }
+    c+=wash*strength*summer*glass.x*2.3;
+    float mist=noise(vec2(uv.x*3.+time*.08,uv.y*6.));
+    c+=bruges*(.14*glow*vec3(1.,.84,.56)+vec3(.7,.83,.92)*.095*mist*exp(-abs(uv.y-.09)*4.));
   }
   float l=dot(c,luminance);
   vec3 graded=c;

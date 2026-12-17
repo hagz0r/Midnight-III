@@ -138,8 +138,9 @@ function cameraView(camera, taxi, stage, clock, aspect) {
   const { sin, cos, tan, atan2 } = Math;
   const { cross, clamp, lerp } = GameMath;
   const narrow = clamp((1.26 - aspect) * 0.9);
-  const driver = camera.mode === 3 && !camera.shooting;
+  const driver = camera.mode === 3 && !camera.peek && !camera.shooting;
   let angle = camera.camYaw + camera.view + (1 - stage) * (0.146 + 0.066 * sin(clock * 0.23));
+  if (camera.peek) angle=taxi.yaw+Math.PI;
   let height = lerp(2.54 + 0.94 * stage, 6.61, camera.high) - 1.15 * camera.close + camera.lift;
   let distance =
     lerp(8.48 + 0.84 * stage, 10.1, camera.high) - 2.11 * camera.close + narrow * 2.6 - camera.surge;
@@ -147,10 +148,10 @@ function cameraView(camera, taxi, stage, clock, aspect) {
   let roll = camera.roll;
   let fov = 0.867 + narrow * 0.31 + camera.fov + camera.close * 0.043;
   if (driver) {
-    height = 1.475 + camera.lift;
+    height = 1.443 + camera.lift;
     distance = 0;
-    pitch = 0.051 + camera.tilt + camera.nod * 1.22;
-    fov = 1.05 + narrow * 0.3 + camera.fov;
+    pitch = 0.101 + camera.tilt + camera.nod * 1.22;
+    fov = 1.106 + narrow * 0.3 + camera.fov;
   }
   if (camera.shooting) {
     angle = camera.camYaw + camera.orbitAngle;

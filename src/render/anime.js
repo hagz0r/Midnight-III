@@ -52,7 +52,7 @@ function createAnimeSprites(canvas, { weather, camera, session, art, taxi }) {
   let cells = [];
   let quiet = 15 + rnd() * 30;
   let delay = 0;
-  let smokeDelay = 0;
+  let smokeDelay = 0, heartDelay = 0;
   function burst(kind, count, size, side = 0) {
     for (let i = 0; i < count && cells.length < 90; i++) {
       const edge = side || (i % 2 ? -1 : 1);
@@ -131,6 +131,12 @@ function createAnimeSprites(canvas, { weather, camera, session, art, taxi }) {
     if (!reduced && taxi.sliding > 0.48 && (smokeDelay -= dt) <= 0) {
       burst('smoke', 2, 0.117);
       smokeDelay = 0.15;
+    }
+    heartDelay = Math.max(0,heartDelay-dt);
+    if (!heartDelay && (camera.boost>.25 || camera.acceleration>.34) && camera.speed>.04) {
+      burst('heart',count(2),.079);
+      burst('star',count(3),.097);
+      heartDelay = reduced ? 2.8 : camera.boost>.25 ? .43 : .93;
     }
     const rush = clamp(
       camera.streaks + Math.max(0, camera.acceleration) * camera.speed * 0.72 * weather.profile.windStreaks,

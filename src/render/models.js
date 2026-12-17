@@ -66,12 +66,26 @@ function createModels({ session }, geometry) {
         pole([side * 0.95, 1.05, 1.13], [side * 0.84, 1.64, 0.52], 0.052, ink);
         box(side * 1.03, 1.16, 0.75, 0.19, 0.13, 0.085, metal, 2, side * 0.28);
       }
-      const rim = (angle) => [
-        -0.36 + sin(angle) * 0.218,
-        1.096 + Math.cos(angle) * 0.21,
-        0.45 + Math.cos(angle) * 0.045,
-      ];
-      for (let i = 0; i < 32; i++) pole(rim((i * PI) / 16), rim(((i + 1) * PI) / 16), 0.017, black);
+      // Recessed gauges, vents, wood rail and the two resting wiper blades.
+      box(0,1.079,.505,1.86,.074,.038,[.32,.142,.064]);
+      box(0,1.12,.498,1.86,.007,.019,nickel,2);
+      for (const x of [-.76,.02,.23,.695]) {
+        box(x,1.087,.476,.155,.056,.026,ink);
+        for (let j=-2;j<=2;j++) box(x,1.087+j*.01,.46,.144,.003,.006,metal,2);
+      }
+      for(const x of [-.45,-.27]) {
+        pole([x,1.16,.55],[x,1.16,.53],.082,nickel,2,.082,32);
+        pole([x,1.16,.53],[x,1.16,.522],.077,ink,1,.077,32);
+        for(let k=-10;k<=10;k++) {
+          const a=k*.22;
+          const point=r=>[x+sin(a)*r,1.16+Math.cos(a)*r,.519];
+          pole(point(k%2?.064:.055),point(.071),.0017,k>7?red:Materials.amber,4);
+        }
+      }
+      for(const x of [-.65,.17]) {
+        pole([x,1.16,1.15],[x+.29,1.185,1.18],.007,metal);
+        pole([x-.05,1.18,1.18],[x+.64,1.191,1.18],.009,ink);
+      }
       return mesh();
     }
     const roof = [
@@ -233,6 +247,24 @@ function createModels({ session }, geometry) {
     }
     return mesh();
   }
+  // Local coordinates rotate around the steering column in the vertex shader.
+  function steeringWheel() {
+    const point=(a,r)=>[sin(a)*r,Math.cos(a)*r,0];
+    for(let i=0;i<64;i++) {
+      const a=i*PI/32,b=(i+1)*PI/32;
+      pole(point(a,.207),point(b,.207),.019,i===0||i===63?gold:[.094,.068,.047],1,.019,10);
+      pole(point(a,.192),point(b,.192),.002,nickel,2);
+    }
+    for (const a of [1.36,-1.36,PI]) {
+      pole(point(a,.05),point(a,.198),.031,metal,2,.015);
+      pole(point(a,.056),point(a,.175),.022,black,1,.009);
+    }
+    pole([0,0,.04],[0,0,-.023],.075,nickel,2,.069,32);
+    pole([0,0,-.023],[0,0,-.035],.065,ink,1,.063,32);
+    box(0,0,-.037,.065,.015,.006,gold,2);
+    return mesh();
+  }
+  const wheel = steeringWheel();
   const pedestrians = [],
     hailing = new Map();
   function passengerMesh(id, wave) {
@@ -284,5 +316,5 @@ function createModels({ session }, geometry) {
   box(0, 1.273, -0.59, 0.057, 0.412, 1.156, glass, 3);
   box(0, 1.513, -0.59, 0.08, 0.048, 1.166, gold, 2);
   const doorPanel = mesh();
-  return { carmesh, cockpit, fleet, doorPanel, passengerMesh, pedestrians };
+  return { carmesh, cockpit, wheel, fleet, doorPanel, passengerMesh, pedestrians };
 }

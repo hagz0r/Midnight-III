@@ -133,7 +133,7 @@ function createParticles(
   function atmosphere(eye) {
     const { clock, rain, snow, mono, oldTown, summer, travel, gust, wind } = weather;
     const density = ArtProfiles.quality[art.options.quality].density;
-    const drizzle = rain * 0.94;
+    const drizzle = rain * 0.27;
     const blizzard = snow * 0.8;
     const debris = oldTown + mono;
     const dust = (mono * (0.28 + gust) + summer * 0.54) * weather.profile.windIntensity;

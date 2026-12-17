@@ -35,7 +35,10 @@ function createLensSurface({ weather, camera, art, session }, gl, program) {
   }
 
   function spawn(kind, side = 0) {
-    if (drops.length >= capacity) return;
+    if (drops.length >= capacity) {
+      if (kind !== blood) return;
+      drops.shift();
+    }
     let u = rnd(),
       v = rnd();
     const seed = rnd();
@@ -43,6 +46,8 @@ function createLensSurface({ weather, camera, art, session }, gl, program) {
     if (edge) u = (side || (u > 0.5 ? 1 : -1)) > 0 ? 0.81 + 0.19 * rnd() : rnd() * 0.19;
     else if (Math.abs(u - 0.5) < 0.24 && Math.abs(v - 0.5) < 0.23) v = 0.76 + rnd() * 0.24;
     let radius = 0.003 + seed ** 3 * 0.019;
+    if (kind === water) radius = .0035 + .029 * seed**2.4;
+    if (kind === blood) radius = .006 + .043 * seed**2;
     if (kind === condensation) radius = 0.07 + 0.12 * seed;
     if (kind === snow) radius = 0.009 + 0.012 * seed;
     if (kind === dust) radius = 0.003 + 0.005 * seed;
@@ -55,7 +60,7 @@ function createLensSurface({ weather, camera, art, session }, gl, program) {
       seed,
       life,
       age: 0,
-      alpha: 0.42 + 0.5 * rnd(),
+      alpha: kind===blood ? .98 : .57 + .41*rnd(),
       du: (rnd() - 0.5) * 0.001,
       dv: -rnd() * 0.002,
       fade: 1,
@@ -70,12 +75,12 @@ function createLensSurface({ weather, camera, art, session }, gl, program) {
     const reduced = art.options.reducedMotion;
     const region = art.preview?.region ?? weather.region;
     for (const event of session.events) {
-      if (event.type !== 'impact' || event.impulse < 17 || reduced || rnd() > 0.32 * amount) continue;
-      const kind = art.options.blood && rnd() < 0.32 ? blood : mud;
+      if (event.type !== 'impact' || event.impulse < 5) continue;
+      const kind = art.options.blood ? blood : mud;
       const edge = -Math.sign(event.side) || (rnd() > 0.5 ? 1 : -1);
-      for (let i = 0; i < 4; i++) spawn(kind, edge);
+      for (let i = 0; i < Math.min(20,5+event.impulse*.7); i++) spawn(kind, i%4?edge:-edge);
     }
-    const rainRate = rain * (6 + speed * 7);
+    const rainRate = rain * (4.7 + speed * 3.2);
     const snowRate = flakes * (3 + speed * 4);
     const rate = (rainRate + snowRate + (mono * weather.gust + summer * 0.24) * 2) * amount;
     wait -= dt * rate;
@@ -94,10 +99,10 @@ function createLensSurface({ weather, camera, art, session }, gl, program) {
         drop.radius *= 0.7;
       }
       if (drop.kind === water) {
-        const run = smooth((drop.radius - 0.01) * 78) * smooth(drop.age - 0.45);
-        const drive = reduced ? 0 : 0.17 * speed + Math.max(0, camera.acceleration) * 0.6;
+        const run = smooth((drop.radius - .022)*94)*smooth(drop.age-2.1);
+        const drive = reduced ? 0 : 0.009 * speed + Math.max(0, camera.acceleration) * .032;
         drop.du = (drop.u - 0.5) * drive - camera.turn * 0.035 * run;
-        drop.dv = (drop.v - 0.5) * drive - run * 0.19 - 0.003;
+        drop.dv = (drop.v - 0.5) * drive - run * .041 - .00016;
       }
       drop.u += dt * drop.du;
       drop.v += dt * drop.dv;
@@ -124,7 +129,7 @@ function createLensSurface({ weather, camera, art, session }, gl, program) {
 
   function render(dt) {
     if (dt > 0) update(dt);
-    if (!drops.length || !weather.profile.lensDroplets) return false;
+    if (!drops.length) return false;
     let index = 0;
     for (const d of drops) {
       const life = d.age / d.life;
@@ -133,7 +138,7 @@ function createLensSurface({ weather, camera, art, session }, gl, program) {
       data[index++] = d.v;
       data[index++] = d.radius;
       data[index++] = d.kind;
-      data[index++] = opacity * clamp(weather.profile.lensDroplets);
+      data[index++] = opacity * (d.kind===blood ? 1 : clamp(weather.profile.lensDroplets));
       data[index++] = d.seed;
       data[index++] = life;
       data[index++] = d.dv;

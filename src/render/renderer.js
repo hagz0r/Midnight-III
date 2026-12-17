@@ -11,6 +11,8 @@ function createRenderer(
   surface,
 ) {
   const { film, post, sky, solid, particle, rays, loc } = programs;
+  // Capture the rear pass in its own clipped DOM layer before drawing the street.
+  const rearGlass = $('rearGlass').getContext('2d');
   const light = createRenderTarget(gl, 5);
   const { lerp, cross, sq } = GameMath;
   const { min, max, exp, sin, cos } = Math;
@@ -96,6 +98,9 @@ function createRenderer(
     baseLights = trafficState.flow.length;
     stage = lerp(stage, session.running ? 1 : 0, 1 - exp(-dt * 2.8));
     let aspect = cv.height / cv.width;
+    camera.peek=!!(session.running && !camera.shooting && !art.preview &&
+      (session.down.KeyC || session.time<camera.peekUntil));
+    $('glassTrim').hidden=camera.mode!==3 || camera.peek || camera.shooting || !session.running;
     let { eye, fw, rt, up, ox, oz, pitch, zoom } = cameraView(camera, taxi, stage, session.time, 1 / aspect);
     let rearView = false;
     function setup(p) {
@@ -187,7 +192,7 @@ function createRenderer(
         develop(hasSurface, Math.tan(pitch) * zoom);
       }
     }
-    scene(false);
+
     if (
       session.running &&
       !session.hidden &&
@@ -196,6 +201,7 @@ function createRenderer(
       !art.preview &&
       innerWidth > 690
     ) {
+      const front = {eye,fw,rt,up,ox,oz,pitch,zoom,aspect};
       let W = cv.width,
         H = cv.height,
         w = Math.round(W * 0.34),
@@ -215,9 +221,12 @@ function createRenderer(
       gl.scissor(l, b, w, h);
       gl.viewport(l, b, w, h);
       scene(true);
+      rearGlass.drawImage(cv,l,H-b-h,w,h,0,0,960,220);
+      ({eye,fw,rt,up,ox,oz,pitch,zoom,aspect}=front);
       gl.disable(gl.SCISSOR_TEST);
       gl.viewport(0, 0, W, H);
     }
+    scene(false);
   }
   return {
     render,

@@ -139,7 +139,7 @@ layout(location=0)in vec3 pos;
 layout(location=1)in vec3 norm;
 layout(location=2)in vec3 tint;
 layout(location=3)in vec3 extra;
-uniform bool vehicle,ground;uniform vec4 body;uniform vec4 poseFX;
+uniform highp int role;uniform float steering;uniform bool vehicle,ground;uniform vec4 body;uniform vec4 poseFX;
 out vec3 wp,n,c,info;
 void main(){
 if(ground){
@@ -149,8 +149,16 @@ wp=vec3(eye.x+corner.x*640.,0.,eye.z+corner.y*640.);
 n=vec3(0.,1.,0.);c=vec3(1.);info=vec3(0.);gl_Position=project(wp);return;}
 wp=pos;n=norm;c=tint;info=extra;
 if(vehicle){
-float s=poseFX.y,d=poseFX.z;wp=pos;wp.y+=s*pos.z+d*pos.x+poseFX.x+poseFX.w;wp.x-=d*(pos.y-.42);wp.z-=s*(pos.y-.42);mat2 rot=mat2(body.w,-body.z,body.z,body.w);
-wp.xz=rot*wp.xz+body.xy;n.xz=rot*norm.xz;
+if(role==3){
+  float co=cos(steering),si=sin(steering);
+  mat2 spin=mat2(co,-si,si,co), tilt=mat2(.9689,.2474,-.2474,.9689);
+  wp.xy=spin*wp.xy;n.xy=spin*n.xy;
+  wp.yz=tilt*wp.yz;n.yz=tilt*n.yz;
+  wp+=vec3(-.36,1.23,.46);
+}
+float s=poseFX.y,d=poseFX.z;
+wp+=vec3(-d*(wp.y-.42),s*wp.z+d*wp.x+poseFX.x+poseFX.w,-s*(wp.y-.42));mat2 rot=mat2(body.w,-body.z,body.z,body.w);
+wp.xz=rot*wp.xz+body.xy;n.xz=rot*n.xz;
 }
 if(extra.z==7.) {
   wp+=rt*extra.x;
@@ -163,7 +171,7 @@ gl_Position=project(wp);}`,
     common +
       `
 in vec3 wp,n,c,info;
-uniform int role;uniform float available;uniform vec3 lamps[10],beacons[12],neons[12];uniform sampler2D signs;
+uniform highp int role;uniform float available;uniform vec3 lamps[10],beacons[12],neons[12];uniform sampler2D signs;
 uniform sampler2D pine;
 uniform bool depthOnly;
 uniform vec4 flash;
