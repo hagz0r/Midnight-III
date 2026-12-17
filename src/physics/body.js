@@ -20,6 +20,20 @@ const VehicleBody = (() => {
     return { right, forward, up: cross(right, forward) };
   }
 
+  function offset(frame, right, forward, up) {
+    return add(add(scale(frame.right, right), scale(frame.forward, forward)), scale(frame.up, up));
+  }
+
+  // Convert a chassis attachment to the renderer's [x, height, z] coordinates.
+  function attachment(car, frame, right, forward, up) {
+    const point = offset(frame, right, forward, up);
+    return [
+      car.x + point[0],
+      car.elevation + car.spring + car.handling.originHeight + point[2],
+      car.z + point[1],
+    ];
+  }
+
   function center(spec, frame) {
     return add(scale(frame.forward, spec.centerForward), scale(frame.up, spec.centerUp));
   }
@@ -90,7 +104,8 @@ const VehicleBody = (() => {
     body.spin = scale(body.spin, 0.99);
   }
 
-  function integrate(car, body, ticks) {
+  // Trial transforms for ProcessCollision all start with the same matrix.
+  function predict(car, body, ticks) {
     const rotation = scale(body.spin, ticks);
     const rotate = (axis) => add(axis, cross(rotation, axis));
     const rotated = { right: rotate(body.right), forward: rotate(body.forward), up: rotate(body.up) };
@@ -101,12 +116,25 @@ const VehicleBody = (() => {
     const forward = cross(up, right);
     const s = sin(car.yaw);
     const c = cos(car.yaw);
-    car.yaw += atan2(forward[0] * c - forward[1] * s, forward[0] * s + forward[1] * c);
-    car.pitchCar = atan2(forward[2], hypot(forward[0], forward[1]));
-    car.lean = atan2(right[2], up[2]);
-    car.spring += delta[2];
+    return {
+      x: car.x + delta[0],
+      z: car.z + delta[1],
+      yaw: car.yaw + atan2(forward[0] * c - forward[1] * s, forward[0] * s + forward[1] * c),
+      pitchCar: atan2(forward[2], hypot(forward[0], forward[1])),
+      lean: atan2(right[2], up[2]),
+      spring: car.spring + delta[2],
+    };
+  }
+
+  function integrate(car, body, ticks, collide) {
+    const pose = collide ? collide(car, body, ticks) : predict(car, body, ticks);
+    car.yaw = pose.yaw;
+    car.pitchCar = pose.pitchCar;
+    car.lean = pose.lean;
+    car.spring = pose.spring;
+    car.friction = body.friction;
     write(car, body);
-    return { x: car.x + delta[0], z: car.z + delta[1] };
+    return { x: pose.x, z: pose.z };
   }
 
   return {
@@ -115,6 +143,9 @@ const VehicleBody = (() => {
     add,
     dot,
     axes,
+    offset,
+    attachment,
+    center,
     read,
     write,
     speedAt,
@@ -122,6 +153,7 @@ const VehicleBody = (() => {
     turn,
     apply,
     gravityAndDrag,
+    predict,
     integrate,
   };
 })();

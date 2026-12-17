@@ -41,6 +41,31 @@ const Roads = (() => {
   function routePoint(B, t, lane) {
     return B + warp(t) + lane * fork(localZ(t));
   }
+  // Match the four-metre strips drawn by district-builder, including the
+  // central divider only where the two decks have actually separated.
+  function bridgeRails(base, z, travel) {
+    const rails = [];
+    const local = localZ(z);
+    const start = Math.max(68, 4 * floor((local - 4 - travel) / 4));
+    for (let t = start; t < Math.min(700, local + 4 + travel); t += 4) {
+      const b = z - local + t;
+      for (const lane of [-1, 1]) {
+        const x = routePoint(base, b, lane);
+        const dx = routePoint(base, b + 4, lane) - x;
+        const slab = {
+          z: b + 2,
+          r: Math.atan2(dx, 4),
+          hw: 0.01,
+          hl: Math.hypot(dx, 4) / 2,
+          h: arch(t + 2),
+          bottom: -0.76,
+        };
+        rails.push({ ...slab, x: x + dx / 2 + lane * 7.35, top: 0.81 });
+        if (fork(t) >= 7.34) rails.push({ ...slab, x: x + dx / 2 - lane * 7.34, top: 0.68 });
+      }
+    }
+    return rails;
+  }
   function roadAngle(t, lane) {
     return Math.atan(routePoint(0, t + 0.5, lane) - routePoint(0, t - 0.5, lane));
   }
@@ -68,6 +93,7 @@ const Roads = (() => {
     arch,
     fork,
     bridgeAxis,
+    bridgeRails,
     routePoint,
     roadAngle,
     incline,

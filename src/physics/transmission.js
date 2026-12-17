@@ -6,6 +6,7 @@ const Transmission = (() => {
   const { clamp, lerp } = GameMath;
   const { frequency } = VehicleBody;
   const { abs, max, min } = Math;
+  const changeUpRatio = 0.6667;
 
   function configure(spec) {
     const acceleration = spec.engineAcceleration / frequency ** 2;
@@ -22,13 +23,20 @@ const Transmission = (() => {
     let down = -0.5;
     for (let gear = 1; gear <= count; gear++) {
       const end = lerp(offset, limit, gear / count);
-      const up = gear === count ? limit : lerp(start, end, 0.6667);
+      const up = gear === count ? limit : lerp(start, end, changeUpRatio);
       const lowGear = count > 1 ? (count - gear) / (count - 1) : 0;
       ratios.push({ down, up, gain: 1 + 3 * lowGear ** 2 });
       down = lerp(start, end, 0.42);
       start = end;
     }
-    return { ratios, speedLimit: limit, reverseLimit: reverse, wheelAcceleration: acceleration / 2 };
+    const idleRange = ((1 - changeUpRatio) * limit) / count;
+    return {
+      ratios,
+      speedLimit: limit,
+      reverseLimit: reverse,
+      wheelAcceleration: acceleration / 2,
+      idleRange,
+    };
   }
 
   function reset(car) {
@@ -39,7 +47,7 @@ const Transmission = (() => {
   }
 
   function drive(car, velocity, pedal, nitro, grounded, ticks) {
-    const { ratios, gears, speedLimit, reverseLimit, wheelAcceleration, inertia } = car.handling;
+    const { ratios, idleRange, speedLimit, reverseLimit, wheelAcceleration, inertia } = car.handling;
     const speed = velocity * frequency;
     car.shiftDelay = max(0, car.shiftDelay - ticks / frequency);
     if (speed > speedLimit || speed < -reverseLimit) return 0;
@@ -62,7 +70,7 @@ const Transmission = (() => {
       car.driveLoad = 0.1;
       return thrust;
     }
-    const start = gear > 1 ? down : -speedLimit / (3 * gears);
+    const start = gear > 1 ? down : -idleRange;
     const end = gear ? up : reverseLimit;
     const fraction = ((gear ? speed : -speed) - start) / (end - start);
     const change = (fraction - car.revs) * (nitro ? 0.5 : 1);
@@ -73,7 +81,7 @@ const Transmission = (() => {
 
   // Audio telemetry only. Wheel spin and the displayed RPM never feed the gearbox.
   function updateRPM(car, grounded, dt) {
-    const idleRange = car.handling.speedLimit / (3 * car.handling.gears);
+    const { idleRange } = car.handling;
     const engagement = grounded ? min(1, abs(car.speed) / idleRange) : 1;
     const rpm = 890 + 5180 * clamp(car.revs) * engagement + car.throttle * (310 + 1080 * car.wheelSpin);
     car.engineRPM = lerp(car.engineRPM, min(7040, rpm), 1 - Math.exp(-dt * 13));

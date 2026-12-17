@@ -116,7 +116,7 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
     const pullback = driver ? 0 : drift * (0.94 + 0.42 * camera.close);
     camera.surge = (0.38 * braking - 0.28 * pull - pullback) * inertia;
     camera.sway = spring('lateral', -lateral * (0.44 + 0.26 * drift), 9.5, dt) * inertia;
-    camera.lift = (road + rumble + gust + (driver ? taxi.spring * 0.48 : 0)) * shake;
+    camera.lift = (road + rumble + gust) * shake;
     camera.nod = (braking * 0.031 - pull * 0.015) * inertia + camera.lift * 0.16;
     camera.roll = spring('drift', -lateral * (0.014 + 0.048 * drift), 10, dt) * inertia;
     impact(dt, profile, options);
@@ -150,8 +150,6 @@ function cameraView(camera, taxi, stage, clock, aspect) {
   let roll = camera.roll;
   let fov = 0.867 + narrow * 0.31 + camera.fov + camera.close * 0.043;
   if (driver) {
-    height = 1.475 + camera.lift;
-    distance = 0;
     pitch = 0.051 + camera.tilt + camera.nod * 1.22;
     fov = 1.05 + narrow * 0.3 + camera.fov;
   }
@@ -161,17 +159,25 @@ function cameraView(camera, taxi, stage, clock, aspect) {
     distance = camera.orbitRange;
     pitch = atan2(height - 0.95, distance) + camera.orbitTilt;
     roll = 0;
-  } else pitch -= taxi.deckSlope * cos(angle) * (driver ? 1 : 0.68);
+  } else if (driver) {
+    pitch -= taxi.pitchCar;
+    roll += taxi.lean;
+  } else pitch -= taxi.deckSlope * cos(angle) * 0.68;
   const ox = sin(angle),
     oz = cos(angle);
   const sway = camera.shooting ? 0 : camera.sway;
-  const eye = [taxi.x - ox * distance, taxi.elevation + height, taxi.z - oz * distance];
+  let eye;
   if (driver) {
-    const offset = -0.36 + sway * 0.26;
-    const push = camera.surge * 0.26;
-    eye[0] += offset * cos(taxi.yaw) + push * sin(taxi.yaw);
-    eye[2] += -offset * sin(taxi.yaw) + push * cos(taxi.yaw);
+    const [x, z, up] = taxi.handling.driverSeat;
+    eye = VehicleBody.attachment(
+      taxi,
+      VehicleBody.axes(taxi),
+      x + sway * 0.26,
+      z + camera.surge * 0.26,
+      up + 0.72 + camera.lift,
+    );
   } else {
+    eye = [taxi.x - ox * distance, taxi.elevation + height, taxi.z - oz * distance];
     eye[0] += sway * oz;
     eye[2] -= sway * ox;
   }

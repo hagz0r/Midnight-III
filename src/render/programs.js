@@ -139,9 +139,14 @@ layout(location=0)in vec3 pos;
 layout(location=1)in vec3 norm;
 layout(location=2)in vec3 tint;
 layout(location=3)in vec3 extra;
-uniform bool vehicle,ground;uniform vec4 body;uniform vec4 poseFX;
+uniform bool vehicle,ground;uniform vec4 body;uniform vec2 poseFX;
 uniform float steer,wheelAngle;
-uniform vec4 wheelHeights;
+uniform mediump int role;
+uniform vec3 steeringHub;
+uniform vec4 axle,wheelRotation;
+uniform float tireRadius;
+uniform mat3 chassis;
+uniform vec4 wheelTravel;
 out vec3 wp,n,c,info;
 void main(){
 if(ground){
@@ -150,32 +155,40 @@ vec2 corner=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;
 wp=vec3(eye.x+corner.x*640.,0.,eye.z+corner.y*640.);
 n=vec3(0.,1.,0.);c=vec3(1.);info=vec3(0.);gl_Position=project(wp);return;}
 wp=pos;n=norm;c=tint;info=extra;
-if(vehicle){
-if(extra.z==29.){
-  vec3 center=vec3(-.36,1.096,.45);
-  vec3 vertical=normalize(vec3(0.,.21,.045));
-  vec2 spoke=vec2(pos.x-center.x,dot(pos-center,vertical));
-  float a=steer*1.72;
-  vec2 turn=mat2(cos(a),-sin(a),sin(a),cos(a))*spoke-spoke;
-  wp+=vec3(turn.x,0.,0.)+vertical*turn.y;
-}
-if(extra.z==30. || extra.z==31.){
-  info.z=extra.z-29.;
-  int wheel=(pos.z>0.?0:2)+(pos.x<0.?0:1);
-  wp.y+=wheelHeights[wheel];
-  if(pos.z>0.){
-    vec2 hub=vec2(sign(pos.x)*.97,1.716);
-    mat2 lock=mat2(cos(wheelAngle),-sin(wheelAngle),sin(wheelAngle),cos(wheelAngle));
-    wp.xz=hub+lock*(wp.xz-hub);
-    n.xz=lock*n.xz;
+if (vehicle && role == 1) {
+  if (extra.z == 29.) {
+    vec3 vertical = normalize(vec3(0., .21, .045));
+    vec2 spoke = vec2(pos.x - steeringHub.x, dot(pos - steeringHub, vertical));
+    float a = steer * 1.72;
+    vec2 turn = mat2(cos(a), -sin(a), sin(a), cos(a)) * spoke - spoke;
+    wp += vec3(turn.x, 0., 0.) + vertical * turn.y;
   }
-}else{
-  float s=poseFX.y,d=poseFX.z;
-  wp.y+=s*wp.z+d*wp.x+poseFX.x+poseFX.w;
-  wp.x-=d*(pos.y-.42);wp.z-=s*(pos.y-.42);
-}
-mat2 rot=mat2(body.w,-body.z,body.z,body.w);
-wp.xz=rot*wp.xz+body.xy;n.xz=rot*n.xz;
+  if (extra.z == 30. || extra.z == 31.) {
+    info.z = extra.z - 29.;
+    int wheel = (pos.z > 0. ? 0 : 2) + (pos.x < 0. ? 0 : 1);
+    vec2 center = vec2(tireRadius, pos.z > 0. ? axle.y : axle.w);
+    float a = wheelRotation[wheel];
+    mat2 rolling = mat2(cos(a), -sin(a), sin(a), cos(a));
+    wp.yz = center + rolling * (wp.yz - center);
+    n.yz = rolling * n.yz;
+    wp.y += wheelTravel[wheel];
+    if (pos.z > 0.) {
+      vec2 hub = vec2(sign(pos.x) * axle.x, axle.y);
+      mat2 lock = mat2(cos(wheelAngle), -sin(wheelAngle), sin(wheelAngle), cos(wheelAngle));
+      wp.xz = hub + lock * (wp.xz - hub);
+      n.xz = lock * n.xz;
+    }
+  } else {
+    wp.y -= axle.z;
+  }
+  wp = chassis * wp + vec3(body.x, poseFX.x + axle.z, body.y);
+  n = chassis * n;
+} else if (vehicle) {
+  wp.y += poseFX.y * wp.z + poseFX.x;
+  wp.z -= poseFX.y * (pos.y - .42);
+  mat2 rot = mat2(body.w, -body.z, body.z, body.w);
+  wp.xz = rot * wp.xz + body.xy;
+  n.xz = rot * n.xz;
 }
 if(extra.z==7.) {
   wp+=rt*extra.x;
@@ -188,7 +201,7 @@ gl_Position=project(wp);}`,
     common +
       `
 in vec3 wp,n,c,info;
-uniform int role;uniform float available;uniform vec3 lamps[10],beacons[12],neons[12];uniform sampler2D signs;
+uniform mediump int role;uniform float available;uniform vec3 lamps[10],beacons[12],neons[12];uniform sampler2D signs;
 uniform sampler2D pine;
 uniform bool depthOnly;
 uniform vec3 practice; // centre Z, figure-eight radius, distance to barrier

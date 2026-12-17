@@ -1,9 +1,37 @@
 'use strict';
 
-function createModels({ session }, geometry) {
+// The original procedural cab is authored in road coordinates. Fit its body
+// between the bumper tips and the top of the roof sign, independently of tyres.
+function taxiMeshFit(spec) {
+  const width = (spec.halfTrack + spec.tireHalfWidth) / 1.094;
+  const rear = spec.originHeight + spec.rearBumperZ;
+  const vertical = (spec.height - rear) / (2.0215 - 0.383);
+  const depth = (z) => spec.length / (2 * (z > 0 ? 2.748 : 2.855));
+  const position = (x, y, z) => [x * width, rear + (y - 0.383) * vertical, z * depth(z)];
+  return { width, vertical, depth, position };
+}
+
+function createModels({ session, taxi: player }, geometry) {
   const { unit, cross, sub } = GameMath;
   const { min, max, floor, sin, PI } = Math;
-  const { quad, pole, box, label, mesh } = geometry;
+  const { quad, pole, box, label, mesh, buf } = geometry;
+  const spec = player.handling;
+  const fit = taxiMeshFit(spec);
+  const driver = spec.driverSeat[0] / fit.width;
+  const steeringHub = fit.position(driver, 1.096, 0.45);
+  function taxiMesh() {
+    for (let i = 0; i < buf.length; i += 12) {
+      if (buf[i + 11] === 30 || buf[i + 11] === 31) continue;
+      const z = buf[i + 2];
+      [buf[i], buf[i + 1], buf[i + 2]] = fit.position(buf[i], buf[i + 1], z);
+      [buf[i + 3], buf[i + 4], buf[i + 5]] = unit([
+        buf[i + 3] / fit.width,
+        buf[i + 4] / fit.vertical,
+        buf[i + 5] / fit.depth(z),
+      ]);
+    }
+    return mesh();
+  }
   const { glass, black, chrome, nickel, ink, metal, red, gold, cream } = Materials;
   function auto(paint, taxi = true, hero = false, interior = false) {
     const body = [
@@ -61,13 +89,13 @@ function createModels({ session }, geometry) {
       // Reuse the painted bonnet. Only the interior trim faces the driver's eye.
       box(0, 1.035, 0.79, 1.94, 0.188, 0.62, ink);
       box(0, 1.132, 0.91, 1.86, 0.014, 0.024, nickel, 2);
-      box(-0.36, 1.145, 0.68, 0.55, 0.09, 0.29, black);
+      box(driver, 1.145, 0.68, 0.55, 0.09, 0.29, black);
       for (const side of [-1, 1]) {
         pole([side * 0.95, 1.05, 1.13], [side * 0.84, 1.64, 0.52], 0.052, ink);
         box(side * 1.03, 1.16, 0.75, 0.19, 0.13, 0.085, metal, 2, side * 0.28);
       }
       const rim = (angle) => [
-        -0.36 + sin(angle) * 0.218,
+        driver + sin(angle) * 0.218,
         1.096 + Math.cos(angle) * 0.21,
         0.45 + Math.cos(angle) * 0.045,
       ];
@@ -75,10 +103,10 @@ function createModels({ session }, geometry) {
         const band = i === 0 || i === 31;
         pole(rim((i * PI) / 16), rim(((i + 1) * PI) / 16), 0.017, band ? gold : black, 29);
       }
-      const hub = [-0.36, 1.096, 0.45];
+      const hub = [driver, 1.096, 0.45];
       for (const angle of [-1.34, 1.34, PI]) pole(hub, rim(angle), 0.021, metal, 29);
       box(...hub, 0.133, 0.085, 0.067, black, 29);
-      return mesh();
+      return taxiMesh();
     }
     const roof = [
       [-1.69, 0.949, 0.928, 1.093],
@@ -110,17 +138,24 @@ function createModels({ session }, geometry) {
       pole([s * 0.931, 1.062, -1.613], [s * 0.783, 1.58, -1.167], 0.116, paint, 2, 0.073);
       pole([s * 0.907, 1.038, -0.28], [s * 0.854, 1.59, -0.28], 0.054, black);
       pole([s * 0.95, 1.043, -1.729], [s * 0.945, 1.038, 1.168], 0.022, chrome, 2);
-      box(s * 1.061, 1.134, 0.835, 0.195, 0.161, 0.095, nickel, 2, s * 0.26);
+      const mirrorExtent = (Math.cos(0.26) * 0.195 + sin(0.26) * 0.095) / 2;
+      const mirror = hero ? spec.width / (2 * fit.width) - mirrorExtent : 1.061;
+      if (hero) pole([s * 0.91, 1.04, 0.82], [s * mirror, 1.12, 0.835], 0.031, ink);
+      box(s * mirror, 1.134, 0.835, 0.195, 0.161, 0.095, nickel, 2, s * 0.26);
       box(s * 1.052, 0.272, 0, 0.076, 0.074, 2.47, nickel, 2);
-      for (let z of [-1.72, 1.716]) {
-        let p = [s * 0.86, 0.408, z],
-          q = [s * 1.084, 0.408, z];
+      const radius = hero ? spec.wheelRadius : 0.406;
+      const track = hero ? spec.halfTrack : 0.972;
+      const halfWidth = hero ? spec.tireHalfWidth : 0.112;
+      const hubHeight = hero ? radius : 0.408;
+      for (const z of hero ? [spec.rearAxle, spec.frontAxle] : [-1.72, 1.716]) {
+        const hub = (outset) => [s * (track + halfWidth + outset), hubHeight, z];
         const tire = hero ? 30 : 1;
         const rim = hero ? 31 : 2;
-        pole(p, q, 0.406, ink, tire, 0.406, 18);
-        pole(q, [s * 1.087, 0.408, z], 0.406, ink, tire, 0, 18);
-        pole([s * 1.091, 0.408, z], [s * 1.101, 0.408, z], 0.275, nickel, rim, 0, 18);
-        pole([s * 1.109, 0.408, z], [s * 1.13, 0.408, z], 0.158, metal, rim, 0, 12);
+        const segments = hero ? 20 : 18;
+        pole(hub(-2 * halfWidth), hub(0), radius, ink, tire, radius, segments);
+        pole(hub(0), hub(0.003), radius, ink, tire, 0, segments);
+        pole(hub(0.007), hub(0.017), radius * (0.275 / 0.406), nickel, rim, 0, 18);
+        pole(hub(0.025), hub(0.046), radius * (0.158 / 0.406), metal, rim, 0, 12);
       }
       if (taxi)
         for (let i = -8; i <= 9; i++)
@@ -167,7 +202,8 @@ function createModels({ session }, geometry) {
     });
     box(0, 0.552, 2.665, 1.056, 0.43, 0.079, black);
     for (let i = 0; i < 8; i++) box(0, 0.408 + i * 0.047, 2.712, 1.022, 0.015, 0.012, nickel, 2);
-    box(0, 0.321, 2.673, 2.091, 0.153, 0.15, nickel, 2);
+    const front = hero ? 0.383 + (spec.frontBumperZ - spec.rearBumperZ) / fit.vertical : 0.321;
+    box(0, front, 2.673, 2.091, 0.153, 0.15, nickel, 2);
     if (taxi) {
       box(0, 1.727, -0.32, 0.913, 0.087, 0.409, ink);
       box(0, 1.884, -0.32, 0.819, 0.275, 0.302, [1, 0.64, 0.112], hero ? 19 : 4);
@@ -183,7 +219,7 @@ function createModels({ session }, geometry) {
           hero ? 21 : 20,
         );
     }
-    return mesh();
+    return hero ? taxiMesh() : mesh();
   }
   const carmesh = auto(gold, true, true),
     cockpit = auto(gold, true, true, true),
@@ -305,6 +341,6 @@ function createModels({ session }, geometry) {
   box(0, 0.792, -0.59, 0.087, 0.579, 1.193, gold, 2);
   box(0, 1.273, -0.59, 0.057, 0.412, 1.156, glass, 3);
   box(0, 1.513, -0.59, 0.08, 0.048, 1.166, gold, 2);
-  const doorPanel = mesh();
-  return { carmesh, cockpit, fleet, doorPanel, passengerMesh, pedestrians };
+  const doorPanel = taxiMesh();
+  return { carmesh, cockpit, fleet, doorPanel, passengerMesh, pedestrians, steeringHub };
 }

@@ -28,19 +28,28 @@ const VehiclePhysics = (() => {
     tractionBias: 0.45,
     springForce: 1.4,
     damping: 0.1,
-    springTravel: 0.25 + 0.15,
+    upperLimit: 0.25,
+    lowerLimit: -0.15,
     springBias: 0.54,
     restitution: 0.05,
-    // Midnight III's taxi mesh and road materials.
-    originHeight: 0.72,
-    bumperHeight: 0.35,
+    // open.mp SDK VehicleModels[420 - 400], metres relative to the model origin.
+    // vehicles.ide lists the tyre diameter for each axle.
+    width: 2.41,
+    length: 5.91,
+    height: 1.77,
+    frontAxle: 1.64,
+    rearAxle: -1.64,
+    halfTrack: 0.92,
+    wheelZ: -0.35,
+    wheelRadius: 0.7 / 2,
+    tireHalfWidth: 0.112, // Procedural taxi tread
+    frontBumperZ: -0.28,
+    rearBumperZ: -0.32,
+    driverSeat: Object.freeze([-0.52, 0.06, -0.14]),
+    rearSeat: Object.freeze([0.52, -1.03, -0.11]),
+    // Surface groups used by the Midnight III map.
     bodyFriction: 2,
-    frontAxle: 1.716,
-    rearAxle: -1.72,
-    halfTrack: 0.97,
-    wheelRadius: 0.406,
     tarmac: 4.5,
-    pavement: 3.6,
     winter: 2.8,
     offRoadAbility2: true, // TAXI handling flag 0x200000
     wetGrip: -0.12,
@@ -56,6 +65,7 @@ const VehiclePhysics = (() => {
     car.steer = car.steerAngle = 0;
     for (const wheel of car.wheels) {
       wheel.slip = 0;
+      wheel.angularSpeed = wheel.rotation = 0;
       wheel.state = 'rolling';
       wheel.beforeLift = 'rolling';
     }
@@ -71,9 +81,12 @@ const VehiclePhysics = (() => {
 
   function createVehicle(tuning) {
     const handling = { ...taxi, ...tuning };
-    Object.assign(handling, Transmission.configure(handling));
+    Object.assign(handling, Suspension.configure(handling), Transmission.configure(handling));
     const car = {
       handling,
+      hull: VehicleHull.taxi(handling),
+      boundRadius: hypot(handling.width, handling.length, handling.height) / 2,
+      alreadySkidding: false,
       wheels: Suspension.createWheels(handling),
       x: 0,
       z: 0,
@@ -138,8 +151,35 @@ const VehiclePhysics = (() => {
     const spin = wheel.state === 'spinning' ? smooth((demand - 1) * 2) : 0;
     const slip = max(spin, smooth((scrub * frequency - 1.6) / 7));
     wheel.slip = lerp(wheel.slip, slip, 1 - exp(-dt * (slip > wheel.slip ? 20 : 10)));
-    car.wheelSpin = max(car.wheelSpin, spin);
     car.tireSlip = max(car.tireSlip, wheel.slip);
+  }
+
+  // ProcessWheelRotation is evaluated after movement. It drives the hub and
+  // engine sound independently of the friction calculation at the contact.
+  function rotateWheels(car, motion) {
+    const body = VehicleBody.read(car);
+    const front = add(scale(body.forward, motion.cos), scale(body.right, motion.sin));
+    let spin = 0;
+    for (const wheel of car.wheels) {
+      if (!wheel.count) {
+        if (wheel.front && car.throttle > 0.5) spin += 10;
+        if (!wheel.front || !motion.thrust) wheel.angularSpeed *= 0.95;
+        else if (motion.thrust > 0 && wheel.angularSpeed < 1) wheel.angularSpeed -= 0.1;
+        else if (motion.thrust < 0 && wheel.angularSpeed > -1) wheel.angularSpeed += 0.05;
+      } else if (wheel.state === 'spinning') {
+        wheel.angularSpeed = -1.1;
+        spin++;
+      } else if (wheel.state === 'locked') {
+        wheel.angularSpeed = 0;
+      } else {
+        const speed = VehicleBody.speedAt(body, wheel.point);
+        wheel.angularSpeed = -dot(speed, wheel.front ? front : body.forward) / body.spec.wheelRadius;
+      }
+      wheel.rotation += wheel.angularSpeed * motion.ticks;
+    }
+    const target = spin / 2;
+    const decay = target < car.wheelSpin ? 0.7 : 0.95;
+    car.wheelSpin = lerp(target, car.wheelSpin, decay ** motion.ticks);
   }
 
   function tire(car, body, wheel, motion) {
@@ -152,20 +192,21 @@ const VehiclePhysics = (() => {
     const { spec } = body;
     const { front, velocity, normal } = wheel;
     const { handbrake, ticks } = motion;
-    // ProcessCarWheelPair starts its left projection with an empty vector.
-    // The right wheel projects the body forward vector onto the contact plane.
-    const forward =
-      wheel.x < 0 ? body.forward : unit(sub(body.forward, scale(normal, dot(body.forward, normal))));
+    const forward = unit(sub(body.forward, scale(normal, dot(body.forward, normal))));
     const right = unit(cross(forward, normal));
     const along = front ? add(scale(forward, motion.cos), scale(right, motion.sin)) : forward;
     const across = front ? sub(scale(right, motion.cos), scale(forward, motion.sin)) : right;
     const rolling = dot(velocity, along);
     const lateral = dot(velocity, across);
     const bias = front ? spec.tractionBias : 1 - spec.tractionBias;
-    const surface = motion.road * lerp(1, spec.pavement / spec.tarmac, wheel.curb);
-    let adhesion = surface * motion.traction * wheel.load * 2 * bias * ticks;
+    // Both pavement and tarmac belong to ROAD. The curb changes the normal and load.
+    let adhesion = motion.road * motion.traction * wheel.load * 2 * bias * ticks;
     const previous = wheel.state === 'air' ? wheel.beforeLift : wheel.state;
-    if (previous !== 'rolling') adhesion *= spec.tractionLoss;
+    if (previous !== 'rolling') {
+      // ProcessWheel's static latch lasts for the simulation, including later launches.
+      car.alreadySkidding = true;
+      adhesion *= spec.tractionLoss;
+    }
     if (previous === 'spinning') adhesion *= 1 - 0.2 * car.throttle;
 
     const brakeBias = front ? spec.brakeBias : 1 - spec.brakeBias;
@@ -193,7 +234,11 @@ const VehiclePhysics = (() => {
         const threshold = front && rolling > 0.15 ? 0.6 : 0.3;
         state = driven && abs(push) > threshold * adhesion ? 'spinning' : 'skidding';
       }
-      const fraction = adhesion / requested;
+      let fraction = adhesion / requested;
+      if (!car.alreadySkidding) {
+        fraction *= spec.tractionLoss;
+        if (state === 'spinning') fraction *= 1 - 0.2 * car.throttle;
+      }
       push *= fraction;
       side *= fraction;
     }
@@ -217,7 +262,6 @@ const VehiclePhysics = (() => {
     const { spec } = body;
     const before = dot(body.move, body.forward);
     const brake = controls(car, input, before, ticks);
-    const wasGrounded = car.wheels.some((wheel) => wheel.compression > 0);
     if (!car.contacts) airControl(body, input, ticks);
     VehicleBody.gravityAndDrag(body, ticks);
     car.friction = null;
@@ -240,14 +284,19 @@ const VehiclePhysics = (() => {
       cos: cos(car.steerAngle),
       road: lerp(spec.tarmac * (1 + spec.wetGrip * rain), winterGrip, ice),
     };
-    car.wheelSpin = car.tireSlip = 0;
+    car.tireSlip = 0;
     for (const wheel of car.wheels) tire(car, body, wheel, motion);
-    if (!car.pedal && wasGrounded && body.move.every((v) => abs(v) < 0.0045)) {
+    if (
+      !car.pedal &&
+      body.move.every((v) => abs(v) < 0.005) &&
+      car.wheels.some((wheel) => wheel.compression)
+    ) {
       body.move.fill(0);
       body.spin[2] = 0;
     }
 
-    const next = VehicleBody.integrate(car, body, ticks);
+    const next = VehicleBody.integrate(car, body, ticks, surface.collide);
+    rotateWheels(car, motion);
     const longitudinal = ((dot(body.move, body.forward) - before) * frequency) / dt;
     car.acceleration = lerp(car.acceleration, longitudinal, 1 - exp(-dt * 9));
     const rearSlip = max(car.wheels[2].slip, car.wheels[3].slip);

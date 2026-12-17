@@ -91,8 +91,7 @@ function createActorRenderer(
   }
   function drawActors(rear = false) {
     function pose(obj, a, b, r, v = 0, h = 0, p = 0) {
-      const roll = v === 1 ? taxi.lean : 0;
-      gl.uniform4f(loc(solid, 'poseFX'), h, p, roll, v === 1 ? taxi.spring : 0);
+      gl.uniform2f(loc(solid, 'poseFX'), v === 1 ? h + taxi.spring : h, p);
       gl.uniform4f(loc(solid, 'body'), a, b, sin(r), cos(r));
       gl.uniform1i(loc(solid, 'role'), v);
       obj.draw();
@@ -136,8 +135,16 @@ function createActorRenderer(
       let [a, b] = avoidTaxi(...trip.target);
       if (trip.boarding) {
         let u = 1 - trip.boarding / 1.47;
-        a = lerp(a, taxi.x + cos(taxi.yaw) * 1.13 - sin(taxi.yaw) * 0.72, u);
-        b = lerp(b, taxi.z - sin(taxi.yaw) * 1.13 - cos(taxi.yaw) * 0.72, u);
+        const seat = taxi.handling.rearSeat;
+        const door = VehicleBody.attachment(
+          taxi,
+          VehicleBody.axes(taxi),
+          taxi.handling.width / 2,
+          seat[1],
+          seat[2],
+        );
+        a = lerp(a, door[0], u);
+        b = lerp(b, door[2], u);
       }
       if (hypot(a - taxi.x, b - taxi.z) < 105)
         pose(passengerMesh(trip.rides % 20, !trip.boarding), a, b, Math.atan2(taxi.x - a, taxi.z - b), 2);
@@ -149,10 +156,25 @@ function createActorRenderer(
         0,
       );
     if (rear) return;
+    const spec = taxi.handling;
+    const frame = VehicleBody.axes(taxi);
+    const renderAxis = ([x, z, y]) => [x, y, z];
+    gl.uniformMatrix3fv(loc(solid, 'chassis'), false, [
+      ...renderAxis(frame.right),
+      ...renderAxis(frame.up),
+      ...renderAxis(frame.forward),
+    ]);
+    gl.uniform4f(loc(solid, 'axle'), spec.halfTrack, spec.frontAxle, spec.originHeight, spec.rearAxle);
+    gl.uniform1f(loc(solid, 'tireRadius'), spec.wheelRadius);
+    gl.uniform4fv(
+      loc(solid, 'wheelRotation'),
+      taxi.wheels.map((wheel) => wheel.rotation),
+    );
+    gl.uniform3fv(loc(solid, 'steeringHub'), models.steeringHub);
     gl.uniform1f(loc(solid, 'wheelAngle'), taxi.steerAngle);
     gl.uniform4fv(
-      loc(solid, 'wheelHeights'),
-      taxi.wheels.map((wheel) => Suspension.contact(taxi, wheel).y),
+      loc(solid, 'wheelTravel'),
+      taxi.wheels.map((wheel) => spec.lineEnd + wheel.compression * spec.springTravel),
     );
     pose(
       camera.mode === 3 && !camera.shooting ? models.cockpit : carmesh,
@@ -163,14 +185,18 @@ function createActorRenderer(
       taxi.elevation,
       taxi.pitchCar,
     );
-    if (trip.doorOpen > 0)
+    if (trip.doorOpen > 0) {
+      const hinge = VehicleBody.attachment(taxi, frame, spec.halfTrack + spec.tireHalfWidth, -0.19, 0);
       pose(
         doorPanel,
-        taxi.x + cos(taxi.yaw) * 1.02 + sin(taxi.yaw) * -0.19,
-        taxi.z - sin(taxi.yaw) * 1.02 + cos(taxi.yaw) * -0.19,
+        hinge[0],
+        hinge[2],
         taxi.yaw - trip.doorOpen * 1.08,
         0,
+        hinge[1] - spec.originHeight,
+        taxi.pitchCar,
       );
+    }
   }
   return { drawActors };
 }

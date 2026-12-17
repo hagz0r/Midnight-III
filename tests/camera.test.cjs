@@ -12,6 +12,7 @@ for (const script of [
   'physics/body',
   'physics/transmission',
   'physics/suspension',
+  'physics/hull',
   'physics/vehicle',
   'physics/collision',
   'physics/drift',
@@ -146,7 +147,10 @@ test('a head-on crash and glancing contacts reach the camera through the driving
     } else {
       assert.ok(sim.camera.surge > 0.4 && sim.camera.blink > 0.75);
       assert.ok(taxi.pitchV < 0);
+      assert.ok(Math.abs(taxi.speed) < 1);
+      driving.update(1 / 25);
       assert.ok(taxi.speed < 0);
+      assert.equal(session.events.length, 0);
     }
   }
 });

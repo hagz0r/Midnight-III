@@ -1,11 +1,21 @@
 'use strict';
 
-// Suspension lines run down the vehicle's up axis. The mesh in Midnight III
-// already has its wheels at ride height, so add the static sag to the ray length.
+// CAutomobile::SetupSuspensionLines and CPhysical::ApplySpringDampening.
 const Suspension = (() => {
   const { clamp, sub } = GameMath;
   const { add, scale, dot, speedAt, effectiveMass, apply } = VehicleBody;
   const { min, max, sin, cos, tan } = Math;
+  // PC 1.0, Physical.cpp (gtasa-pc-matching d896c64, lines 57–58).
+  const dampingLimitInFrame = 0.25;
+  const dampingLimitOfSpringForce = 0.999;
+
+  function configure({ wheelZ, wheelRadius, upperLimit, lowerLimit, springForce }) {
+    const lineStart = wheelZ + upperLimit;
+    const lineEnd = wheelZ + lowerLimit - wheelRadius;
+    const springTravel = upperLimit - lowerLimit;
+    const originHeight = -lineEnd - springTravel / (4 * springForce);
+    return { lineStart, lineEnd, springTravel, originHeight };
+  }
 
   function createWheels(spec) {
     const wheels = [];
@@ -35,7 +45,7 @@ const Suspension = (() => {
 
   function endPoint(spec, frame, wheel) {
     const axle = add(scale(frame.right, wheel.x), scale(frame.forward, wheel.z));
-    return sub(axle, scale(frame.up, spec.originHeight + wheel.rest * spec.springTravel));
+    return add(axle, scale(frame.up, spec.lineEnd));
   }
 
   function contact(car, wheel) {
@@ -65,8 +75,9 @@ const Suspension = (() => {
         ground = wheel.ground + end[1] * tan(grade);
       }
       const distance = (spec.originHeight + car.spring + end[2] - ground) * wheel.normal[2];
-      const travel = -distance / max(0.001, dot(frame.up, wheel.normal));
-      const stroke = clamp(travel, 0, spec.springTravel + spec.wheelRadius);
+      const vertical = dot(frame.up, wheel.normal);
+      const travel = vertical > 0 ? -distance / vertical : 0;
+      const stroke = clamp(travel, 0, spec.lineStart - spec.lineEnd);
       wheel.point = add(end, scale(frame.up, stroke));
       wheel.compression = stroke / spec.springTravel;
     }
@@ -84,13 +95,12 @@ const Suspension = (() => {
   function damp(body, wheel, ticks) {
     const { normal } = wheel;
     const speed = dot(speedAt(body, wheel.point), normal);
-    const target = wheel.normalSpeed * min(1, ticks * body.spec.damping);
+    const damping = clamp(ticks * body.spec.damping, -dampingLimitInFrame, dampingLimitInFrame);
+    const target = wheel.normalSpeed * damping;
     // Previous dampers may already have removed part or all of this wheel's speed.
     const delta = clamp(target, min(0, speed), max(0, speed));
     const mass = effectiveMass(body.spec, sub(wheel.point, body.center), normal);
-    // The executable's spring damping cap is an external variable in GTA Reversed.
-    // Limit rebound to the supporting impulse so the spring cannot pull on the road.
-    const impulse = min(mass * delta, wheel.support);
+    const impulse = min(mass * delta, wheel.support * dampingLimitOfSpringForce);
     apply(body, wheel.point, scale(normal, -impulse));
   }
 
@@ -113,5 +123,5 @@ const Suspension = (() => {
     }
   }
 
-  return { createWheels, reset, trace, contact, support };
+  return { configure, createWheels, reset, trace, contact, support };
 })();

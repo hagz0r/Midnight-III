@@ -61,14 +61,7 @@ function createTraffic({ taxi, trafficState, session, trip, bonus }, audio, race
       ]);
   }
   function driverContact(t) {
-    if (!session.running) return;
-    let p = penetration({ x: taxi.x, z: taxi.z, r: taxi.yaw, h: taxi.elevation }, t);
-    if (!p) return;
-    const [depth, i, j, contact] = p;
-    const closing = resolveContact(taxi, i, j, contact, t);
-    taxi.x += i * depth;
-    taxi.z += j * depth;
-    if (closing > 1.3) dent(closing, i, j);
+    if (session.running) VehicleCollision.touchTraffic(taxi, t, dent);
   }
 
   function updateInvitation(dt) {
@@ -220,8 +213,8 @@ function createTraffic({ taxi, trafficState, session, trip, bonus }, audio, race
     updateInvitation(dt);
     let competitive = null;
     if (session.race) {
-      const [x, z, r, h] = racerPosition(session.race, session.race.meters);
-      competitive = { x, z, r, h, v: session.race.velocity, id: 5 };
+      const [x, z, r, h, pitch] = racerPosition(session.race, session.race.meters);
+      competitive = { x, z, r, h, pitch, v: session.race.velocity, id: 5 };
       driverContact(competitive);
       session.race.velocity = competitive.v;
     }
@@ -268,12 +261,11 @@ function createTraffic({ taxi, trafficState, session, trip, bonus }, audio, race
       driverContact(t);
       const p = t.pos + t.side * t.v * dt * (t.dir ? 1 : abs(az));
       const dest = locate(t, p);
-      const player = { x: taxi.x, z: taxi.z, r: taxi.yaw, h: taxi.elevation };
       if (
         onCourse(dest.x, dest.z) ||
         all.some((o) => o !== t && penetration(dest, o)) ||
         (competitive && penetration(dest, competitive)) ||
-        penetration(dest, player)
+        VehicleCollision.overlaps(taxi, dest)
       ) {
         t.v = 0;
         t.stopping = true;

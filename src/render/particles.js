@@ -13,6 +13,7 @@ function createParticles(
   const { playFX } = audio;
   const { warp } = Roads;
   const { particle } = programs;
+  const fit = taxiMeshFit(taxi.handling);
   let va = gl.createVertexArray(),
     vb = gl.createBuffer();
   gl.bindVertexArray(va);
@@ -298,16 +299,10 @@ function createParticles(
       glow(...light);
       if (rays && light[8] === 1) highlight(light);
     }
-    let ux = sin(taxi.yaw),
-      uz = cos(taxi.yaw);
+    const frame = VehicleBody.axes(taxi);
     function local(a, Y, b, ...rest) {
-      const dz = b * uz - a * ux;
-      glow(
-        taxi.x + a * uz + b * ux,
-        Y + taxi.elevation + taxi.spring + b * taxi.pitchCar + a * taxi.lean,
-        taxi.z + dz,
-        ...rest,
-      );
+      const [x, y, z] = fit.position(a, Y, b);
+      glow(...VehicleBody.attachment(taxi, frame, x, z, y - taxi.handling.originHeight), ...rest);
     }
     const boost = art.preview ? camera.boost : taxi.boost;
     const pop =

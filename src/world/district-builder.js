@@ -342,7 +342,7 @@ function createDistrictBuilder(geometry) {
         const angle = dir ? (side > 0 ? PI : 0) : (-side * PI) / 2;
         const point = (t, d) => (dir ? [t, z + side * d] : [side * d, z + t]);
         const [x, b] = point(0, halfSize + 0.4);
-        walls.push({ x, z: b, r: angle, hw: halfSize + 1, hl: 0.4 });
+        walls.push({ x, z: b, r: angle, hw: halfSize + 0.5, hl: 0.4, top: 1.02 });
         box(x, 0.51, b, halfSize * 2 + 1, 1.02, 0.8, metal, 1, angle);
         for (let t = -halfSize + 4; t < halfSize; t += 8) {
           const [a, c] = point(t, halfSize - 0.02);
@@ -461,6 +461,7 @@ function createDistrictBuilder(geometry) {
                 z: (p[2] + b[2]) / 2,
                 r: Math.atan2(p[0] - b[0], p[2] - b[2]),
                 hw: 0.07,
+                top: 1.16,
                 hl: hypot(p[0] - b[0], p[2] - b[2]) / 2,
               });
               pole(p, loc(t, 9.18, 1.16), 0.062, metal, 1, 0.06, 4);
@@ -606,6 +607,7 @@ function createDistrictBuilder(geometry) {
         r: Math.atan2(n[0] - m[0], 4),
         hl: hypot(n[0] - m[0], 4) / 2,
         hw: 0.055,
+        top: 1.1,
       });
       pole(pt(9.84, t, 0.2), pt(9.84, t, 1.1), 0.052, metal);
       pole(pt(9.84, t, 1), pt(9.84, t + 4, 1), 0.048, cream, 4);
