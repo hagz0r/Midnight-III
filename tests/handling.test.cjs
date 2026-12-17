@@ -105,20 +105,63 @@ test('keyboard steering builds progressively and releases without starting a dri
   drive(car, 0.15, { throttle: 1, turn: 1 }, wet);
   assert.ok(car.steer > 0.75 && car.steer < 0.82 && car.yaw > 0.025);
   drive(car, 0.85, { throttle: 1, turn: 1 }, wet);
-  assert.ok(car.yaw > 0.7 && car.yaw < 1);
+  assert.ok(car.yaw > 1.1 && car.yaw < 1.4);
   drive(car, 0.45, { throttle: 1 }, wet);
   assert.ok(Math.abs(car.yawRate) < 0.08 && car.sliding < 0.01);
 });
 
 test('a keyboard nudge trims the course without carrying on into a full turn', () => {
+  for (const speed of [18, 30, 39]) {
+    for (const turn of [-1, 1]) {
+      const car = createVehicle();
+      car.speed = speed;
+      drive(car, 0.125, { turn, throttle: 1 }, wet);
+      drive(car, 0.5, { throttle: 1 }, wet);
+      const degrees = (turn * car.heading * 180) / Math.PI;
+      assert.ok(degrees > 1 && degrees < 5);
+      assert.ok(Math.abs(car.yawRate) < 0.01);
+    }
+  }
+});
+
+test('full throttle turns the trajectory through 90 degrees on wet roads, including under nitro', () => {
+  // Measure distance along the original approach. Body rotation alone can hide understeer.
+  for (const [kmh, maxDistance, nitro] of [
+    [80, 20, false],
+    [110, 32, false],
+    [140, 46, false],
+    [140, 55, true],
+  ]) {
+    for (const side of [-1, 1]) {
+      const state = context.createGameState();
+      const { taxi, session, weather } = state;
+      session.practice = roads.driftPark(0);
+      weather.wetRoad = 1;
+      session.down.KeyW = 1;
+      const driving = context.createDriving(state, { playFX() {} }, {}, { near: [] });
+      for (let i = 0; i < 1200 && taxi.speed * 3.6 < kmh; i++) driving.update(1 / 60);
+      assert.ok(taxi.speed * 3.6 >= kmh);
+      const start = taxi.z;
+      session.down[side > 0 ? 'KeyD' : 'KeyA'] = 1;
+      session.down.ShiftLeft = Number(nitro);
+      for (let i = 0; i < 150 && side * taxi.heading < Math.PI / 2; i++) driving.update(1 / 60);
+      const distance = taxi.z - start;
+      assert.ok(side * taxi.heading >= Math.PI / 2);
+      assert.ok(distance < maxDistance && side * taxi.x > 0.7 * distance);
+      assert.ok(taxi.speed * 3.6 > 0.85 * kmh);
+      assert.ok(Math.abs(taxi.yaw - taxi.heading) < 0.18);
+    }
+  }
+});
+
+test('braking into a high-speed turn still changes course in both directions', () => {
   for (const turn of [-1, 1]) {
     const car = createVehicle();
-    car.speed = 18;
-    drive(car, 0.125, { turn, throttle: 1 }, wet);
-    drive(car, 0.5, { throttle: 1 }, wet);
-    const degrees = (turn * car.heading * 180) / Math.PI;
-    assert.ok(degrees > 1 && degrees < 5);
-    assert.ok(Math.abs(car.yawRate) < 0.01);
+    car.speed = 140 / 3.6;
+    drive(car, 0.5, { turn, reverse: 1 }, wet);
+    assert.ok(car.speed > 20 && car.speed < 30);
+    assert.ok(turn * car.heading > 0.25);
+    assert.ok(turn * car.yawRate > 0);
   }
 });
 
