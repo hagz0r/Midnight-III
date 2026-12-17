@@ -1,8 +1,14 @@
 'use strict';
 
-function createParticles({ weather, taxi, session, trafficState, trip }, gl, programs, cityTiles, audio) {
+function createParticles(
+  { weather, taxi, session, trafficState, trip, art, camera },
+  gl,
+  programs,
+  cityTiles,
+  audio,
+) {
   const { rnd, TAU, sq, clamp, mod } = GameMath;
-  const { floor, sqrt, cos, sin, hypot, exp, max, abs } = Math;
+  const { floor, sqrt, cos, sin, hypot, exp, min, max, abs } = Math;
   const { party, near } = cityTiles;
   const { playFX } = audio;
   const { warp } = Roads;
@@ -39,7 +45,8 @@ function createParticles({ weather, taxi, session, trafficState, trip }, gl, pro
     sparks[idx++] = h;
     sparks[idx++] = style;
   }
-  const flakes = Array.from({ length: 3600 }, () => [
+  const normalDensity = 3600;
+  const flakes = Array.from({ length: normalDensity * 2 }, () => [
     rnd() * 68,
     rnd() * 29,
     rnd() * 68,
@@ -69,7 +76,7 @@ function createParticles({ weather, taxi, session, trafficState, trip }, gl, pro
 
   function fireworks(dt) {
     since -= dt;
-    if (since < 0 && weather.day < 0.25) {
+    if (since < 0 && weather.vegas > 0.75 && !art.options.reducedMotion) {
       let source = party.filter(
         ([X, Z]) =>
           (X - taxi.x) * sin(taxi.yaw) + (Z - taxi.z) * cos(taxi.yaw) > 26 &&
@@ -86,6 +93,7 @@ function createParticles({ weather, taxi, session, trafficState, trip }, gl, pro
       if (rnd() > 0.4) salvo(X + rnd() * 12 - 6, Z + 2, 14 + rnd() * 5, -1.78);
       since = 1.5 + rnd() * 2.3;
     }
+    if (weather.vegas < 0.04 || art.options.reducedMotion) rockets = [];
     flash[3] *= exp(-dt * 4);
     rockets = rockets.filter((o) => o.age < 2.75);
     for (let o of rockets) {
@@ -122,10 +130,109 @@ function createParticles({ weather, taxi, session, trafficState, trip }, gl, pro
       }
     }
   }
+  function atmosphere(eye) {
+    const { clock, rain, snow, mono, oldTown, summer, travel, gust, wind } = weather;
+    const density = ArtProfiles.quality[art.options.quality].density;
+    const drizzle = rain * 0.94;
+    const blizzard = snow * 0.8;
+    const debris = oldTown + mono;
+    const dust = (mono * (0.28 + gust) + summer * 0.54) * weather.profile.windIntensity;
+    const count = min(
+      flakes.length,
+      Math.ceil(density * max(drizzle + blizzard, debris * 0.05, dust * 0.17) * normalDensity),
+    );
+    for (let i = 0; i < count; i++) {
+      const [a, b, c, d, f] = flakes[i];
+      const fraction = i / (density * normalDensity);
+      const x = mod(a + travel[0] + sin(b + clock) * 0.36 - eye[0], 48) - 24;
+      const z = mod(c + travel[1] - eye[2], 48) - 24;
+      const distance = hypot(x, z);
+      const fade = clamp((25 - distance) / 16) * clamp(distance - 1);
+      if (fade <= 0) continue;
+      const X = x + eye[0],
+        Z = z + eye[2];
+      if (fraction < drizzle + blizzard) {
+        const snowy = fraction < blizzard;
+        const fall = snowy ? 1.15 : 10;
+        const y = taxi.elevation + mod(b - clock * fall * d, 19);
+        const size = 0.009 + 0.013 * d + 0.00055 * distance;
+        const intensity = fade * (0.39 + 0.37 * d);
+        if (snowy) {
+          const radius = size * (0.62 + f * 1.03);
+          glow(
+            X,
+            y,
+            Z,
+            intensity * 0.92,
+            intensity * 0.97,
+            intensity,
+            radius,
+            radius * (1 + camera.speed * 0.23),
+            2,
+          );
+        } else {
+          glow(
+            X,
+            y,
+            Z,
+            intensity * 0.205,
+            intensity * 0.22,
+            intensity * 0.24,
+            size * 0.49,
+            0.082 + d * 0.127,
+            3,
+          );
+        }
+      }
+      if (fraction < dust * 0.17) {
+        const y = 0.15 + mod(b + clock * (0.23 + f * 0.42), 5.4);
+        const light = fade * (0.09 + 0.13 * f) * min(1, dust);
+        const radius = f > 0.78 ? 0.25 + f * 0.49 : 0.018 + f * 0.034;
+        glow(
+          X,
+          y,
+          Z,
+          light,
+          light * (0.72 + mono * 0.24),
+          light * (0.39 + mono * 0.55),
+          radius,
+          radius * 0.72,
+        );
+      }
+      if (fraction < debris * 0.05 && weather.profile.windIntensity > 0) {
+        const lift = max(0, sin(clock * (1.9 + d) + b));
+        const y = 0.18 + lift * lift * (0.29 + mono * gust * 2.7);
+        glow(X, y, Z, 0.38 + f * 0.14, 0.19 + f * 0.09, 0.046, 0.16 * d, 0.069 * d, 4);
+      }
+    }
+    const flock = weather.flock;
+    if (flock && clock - flock.time < 6) {
+      for (let i = 0; i < 13; i++) {
+        const t = clock - flock.time - i * 0.052;
+        if (t < 0) continue;
+        const side = i * 0.38 + t * 2.34;
+        const forward = t * 2.2 + sin(i * 38) * 2.1;
+        const x = flock.x + cos(flock.angle) * side + sin(flock.angle) * forward + wind[0] * t * 0.24;
+        const z = flock.z - sin(flock.angle) * side + cos(flock.angle) * forward + wind[1] * t * 0.24;
+        glow(x, 0.28 + t * (2.5 + 0.65 * sin(i)), z, 0.12, 0.135, 0.15, 0.37, 0.31 * sin(t * 19 + i), 5);
+      }
+    }
+  }
+
   function effects(dt, eye) {
     idx = 0;
     fireworks(dt);
-    for (let l of trafficState.flow) glow(...l);
+    const rays = weather.profile.astigmatism;
+    function highlight([x, y, z, r, g, b]) {
+      const luminance = r * 0.299 + g * 0.587 + b * 0.114;
+      const energy = rays * clamp((luminance - 0.32) * 4);
+      if (energy <= 0) return;
+      glow(x, y, z, r * energy, g * energy, b * energy, 3.8, 3.8, 6);
+    }
+    for (const light of trafficState.flow) {
+      glow(...light);
+      if (rays && light[8] === 1) highlight(light);
+    }
     let ux = sin(taxi.yaw),
       uz = cos(taxi.yaw);
     function local(a, Y, b, ...rest) {
@@ -153,29 +260,11 @@ function createParticles({ weather, taxi, session, trafficState, trip }, gl, pro
             0.65 + i * 0.161,
           );
       }
-      if (taxi.boost > 0.03) {
-        local(
-          s * 0.703,
-          0.311,
-          -2.699,
-          0.16 * taxi.boost,
-          1.04 * taxi.boost,
-          1.54 * taxi.boost,
-          1.19,
-          1.18,
-          1,
-        );
+      const boost = art.preview ? camera.boost : taxi.boost;
+      if (boost > 0.03) {
+        local(s * 0.703, 0.311, -2.699, 0.16 * boost, 1.04 * boost, 1.54 * boost, 1.19, 1.18, 1);
         for (let i = 0; i < 8; i++)
-          local(
-            s * 0.703,
-            0.29,
-            -2.7 - i * 0.181,
-            0.09 * taxi.boost,
-            0.364 * taxi.boost,
-            0.66 * taxi.boost,
-            0.28,
-            0.114,
-          );
+          local(s * 0.703, 0.29, -2.7 - i * 0.181, 0.09 * boost, 0.364 * boost, 0.66 * boost, 0.28, 0.114);
       }
       if (rnd() < dt * (13 + abs(taxi.speed) * 2.44))
         plumes.push([
@@ -223,38 +312,27 @@ function createParticles({ weather, taxi, session, trafficState, trip }, gl, pro
           l[8],
         );
         if (l[6] > 4 && weather.day < 0.48) {
+          if (rays && l[8] === 1) highlight(l);
           glow(l[0], l[1] - 0.32, l[2], 0.114, 0.059, 0.021, 6, 6);
-          glow(l[0], l[1] - 0.16, l[2], 0.42, 0.252, 0.128, 3.66, 0.114);
+          const flare = 1 - weather.hk;
+          glow(l[0], l[1] - 0.16, l[2], 0.42 * flare, 0.252 * flare, 0.128 * flare, 3.66, 0.114);
         }
       }
-    if (trip.onDuty && !trip.riding) local(0, 1.936, -0.52, 0.348, 0.177, 0.018, 1.05, 0.44, 0);
-    for (let [a, b, c, d, f] of flakes) {
-      let snowing = f < weather.ice;
-      if (!snowing && f > weather.ice + weather.rain) continue;
-      let X = mod(a + session.time * (snowing ? 1.79 : 2.6) + sin(b + session.time) * 0.36 - eye[0], 48) - 24,
-        Z = mod(c - eye[2], 48) - 24,
-        Y = taxi.elevation + mod(b - session.time * (snowing ? 1.26 : 10) * d, 19);
-      let dist = hypot(X, Y - eye[1], Z);
-      if (dist < 1.69) continue;
-      let w = 0.012 + 0.014 * d + 0.0006 * dist,
-        br = (0.45 + 0.29 * d) * clamp((25 - dist) / 16);
-      if (snowing)
-        glow(X + eye[0], Y, Z + eye[2], br * 0.91, br * 0.958, br, w, w * (1.27 + taxi.boost * 0.64), 2);
-      else if (weather.rain > 0.02)
-        glow(X + eye[0], Y, Z + eye[2], br * 0.108, br * 0.129, br * 0.144, w * 0.34, 0.072 + d * 0.095, 3);
-    }
+    if (trip.onDuty && !trip.riding && (camera.mode !== 3 || camera.shooting))
+      local(0, 1.936, -0.52, 0.348, 0.177, 0.018, 1.05, 0.44, 0);
+    atmosphere(eye);
     for (let t of near)
-      if (t.D === 0 || t.D === 4)
+      if (t.D === 0 && weather.hollywood > 0)
         for (let i = 0; i < 17; i++) {
-          let a = mod(session.time * 0.41 + i * 0.059, 1),
+          let a = mod(weather.clock * 0.41 + i * 0.059, 1),
             w = 1.9 * a + 0.44;
           glow(
             t.X + warp(t.Z + 13.6) - 6.32 + sin(i) * a * 1.7,
             a * 5 + 0.15,
             t.Z + 13.6 + cos(i) * 1.1,
-            0.031 * (1 - a),
-            0.032 * (1 - a),
-            0.027 * (1 - a),
+            0.031 * weather.hollywood * (1 - a),
+            0.032 * weather.hollywood * (1 - a),
+            0.027 * weather.hollywood * (1 - a),
             w,
             w * 1.14,
           );
@@ -276,7 +354,7 @@ function createParticles({ weather, taxi, session, trafficState, trip }, gl, pro
     gl.bindVertexArray(va);
     gl.depthMask(false);
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, idx / 9);
     gl.depthMask(true);
     gl.disable(gl.BLEND);

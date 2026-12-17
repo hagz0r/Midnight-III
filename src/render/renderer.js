@@ -1,47 +1,82 @@
 'use strict';
 
 function createRenderer(
-  { weather, bonus, session, taxi, camera, trafficState, trip },
+  { weather, bonus, session, taxi, camera, trafficState, trip, art },
   cv,
   gl,
   programs,
   cityTiles,
   drawActors,
   particles,
+  surface,
 ) {
-  const { film, post, sky, solid, particle, loc } = programs;
-  const { clamp, lerp, cross, sq } = GameMath;
-  const { abs, min, max, exp, sin, cos } = Math;
+  const { film, post, sky, solid, particle, rays, loc } = programs;
+  const light = createRenderTarget(gl, 5);
+  const { lerp, cross, sq } = GameMath;
+  const { min, max, exp, sin, cos } = Math;
   const { lanterns, near } = cityTiles;
   let stage = 0,
     baseLights = 0;
-  function develop() {
+  let lastQuality = art.options.quality;
+  function develop(hasSurface, horizon) {
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, film);
     gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, cv.width, cv.height);
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.disable(gl.DEPTH_TEST);
     gl.bindVertexArray(null);
+    const { profile, weights } = weather;
+    const { options } = art;
+    const zooming = camera.shooting ? 0 : 1;
+    const shake = options.reducedMotion ? 0 : zooming;
+    const grain = Number($('grain').value) / 100;
+    if (profile.astigmatism > 0.001) {
+      light.begin();
+      gl.useProgram(rays);
+      gl.uniform1i(loc(rays, 'film'), 3);
+      gl.uniform1i(loc(rays, 'samples'), ArtProfiles.quality[options.quality].rays);
+      gl.uniform1f(loc(rays, 'turn'), camera.turn * shake);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      light.end();
+    }
     gl.useProgram(post);
-    gl.uniform1f(loc(post, 'sunHeat'), weather.summer);
-    gl.uniform2f(loc(post, 'styling'), weather.anime, bonus.flowFX);
     gl.uniform1i(loc(post, 'film'), 3);
-    gl.uniform4f(loc(post, 'grade'), weather.day, weather.mono, weather.ice, weather.hk);
+    gl.uniform1i(loc(post, 'surface'), 4);
+    gl.uniform1i(loc(post, 'streakLight'), 5);
+    gl.uniform1i(loc(post, 'hasSurface'), hasSurface);
+    gl.uniform1i(loc(post, 'allowBlur'), options.blur && !options.reducedMotion);
+    gl.uniform4fv(loc(post, 'cityA'), weights.subarray(0, 4));
+    gl.uniform4fv(loc(post, 'cityB'), weights.subarray(4));
     gl.uniform4f(
-      loc(post, 'settings'),
-      session.time,
-      +$('grain').value / 100,
-      Math.min(1, 1150 / cv.height),
-      clamp(bonus.flowFX * 0.5 + taxi.boost * 0.86 + abs(taxi.speed) * weather.hk * 0.009),
+      loc(post, 'glass'),
+      profile.bloom,
+      profile.halation,
+      profile.astigmatism,
+      options.reducedMotion ? 0 : profile.heatHaze,
     );
+    gl.uniform3f(loc(post, 'motion'), camera.tunnel * zooming, camera.streaks * zooming, horizon);
+    gl.uniform3f(loc(post, 'shock'), camera.impact * shake, camera.blink * shake, bonus.glare * shake);
+    gl.uniform4f(
+      loc(post, 'finish'),
+      weather.clock,
+      profile.filmGrain * grain,
+      profile.colorGrading,
+      bonus.flowFX,
+    );
+    gl.uniform2f(loc(post, 'air'), weather.gust * profile.windIntensity, weather.travel[0]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
-  let pRatio = 1;
+  let pRatio = ArtProfiles.quality[lastQuality].scale;
+  let previewing = false;
   function resize() {
-    let d = min(devicePixelRatio || 1, 1.5, 1920 / max(innerWidth, innerHeight)) * pRatio;
-    cv.width = Math.round(innerWidth * d);
-    cv.height = Math.round(innerHeight * d);
+    const width = cv.clientWidth,
+      height = cv.clientHeight;
+    const d = min(devicePixelRatio || 1, 1.5, 1920 / max(width, height)) * pRatio;
+    cv.width = max(1, Math.round(width * d));
+    cv.height = max(1, Math.round(height * d));
     gl.viewport(0, 0, cv.width, cv.height);
+    surface.resize(cv.width, cv.height);
+    light.resize(cv.width / 2, cv.height / 2);
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, film);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cv.width, cv.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
@@ -49,63 +84,48 @@ function createRenderer(
   resize();
   addEventListener('resize', resize);
   function render(dt) {
-    if (camera.shooting) trafficState.flow = trafficState.flow.slice(0, baseLights);
+    const qualityChanged = lastQuality !== art.options.quality;
+    if (qualityChanged || previewing !== Boolean(art.preview)) {
+      previewing = Boolean(art.preview);
+      lastQuality = art.options.quality;
+      if (qualityChanged) pRatio = ArtProfiles.quality[lastQuality].scale;
+      resize();
+    }
+    const hasSurface = surface.render(dt);
+    if (camera.shooting || session.paused) trafficState.flow = trafficState.flow.slice(0, baseLights);
     baseLights = trafficState.flow.length;
     stage = lerp(stage, session.running ? 1 : 0, 1 - exp(-dt * 2.8));
-    let ang = camera.camYaw + camera.view + (1 - stage) * (0.146 + 0.066 * sin(session.time * 0.23)),
-      ox = sin(ang),
-      oz = cos(ang),
-      narrow = clamp((1.26 - innerWidth / innerHeight) * 0.9);
-    let height = lerp(2.54 + 0.94 * stage, 6.61, camera.high),
-      distance =
-        lerp(8.48 + 0.84 * stage, 10.1, camera.high) + narrow * 2.6 + taxi.boost * 0.54 + bonus.flowFX * 0.85;
-    let pitch =
-      Math.atan2(height - 0.91, distance) -
-      (0.118 + stage * 0.026) +
-      camera.tilt -
-      taxi.deckSlope * oz * 0.68;
-    if (camera.shooting) {
-      ang = camera.camYaw + camera.orbitAngle;
-      ox = sin(ang);
-      oz = cos(ang);
-      distance = camera.orbitRange;
-      height = camera.orbitHeight;
-      pitch = Math.atan2(height - 0.95, distance) + camera.orbitTilt;
-    }
-    let eye = [
-        taxi.x - ox * distance,
-        taxi.elevation + height + 0.017 * sin(session.time * 18) * taxi.boost,
-        taxi.z - oz * distance,
-      ],
-      rt = [oz, 0, -ox],
-      fw = [ox * cos(pitch), -sin(pitch), oz * cos(pitch)],
-      up = cross(fw, rt);
-    let zoom =
-      1 /
-      Math.tan(
-        (0.867 +
-          weather.hk * 0.1 +
-          abs(taxi.speed) * 0.0018 +
-          bonus.flowFX * 0.119 +
-          taxi.boost * 0.174 +
-          narrow * 0.31) /
-          2,
-      );
-    if (camera.shooting) zoom = Number($('lensMM').value) / 14;
     let aspect = cv.height / cv.width;
+    let { eye, fw, rt, up, ox, oz, pitch, zoom } = cameraView(camera, taxi, stage, session.time, 1 / aspect);
+    let rearView = false;
     function setup(p) {
       gl.useProgram(p);
       gl.uniform4f(loc(p, 'modeFX'), weather.anime, bonus.flowFX, taxi.elevation, taxi.deckSlope);
       gl.uniform3fv(loc(p, 'fogCol'), weather.fog);
       gl.uniform4f(loc(p, 'weather'), weather.day, weather.ice, weather.vegas, weather.hk);
       gl.uniform1f(loc(p, 'oldTown'), weather.oldTown);
+      gl.uniform4f(loc(p, 'climateFX'), weather.wind[0], weather.wind[1], weather.mono, weather.summer);
+      gl.uniform4f(
+        loc(p, 'hazeFX'),
+        weather.profile.fogDensity,
+        weather.hollywood,
+        rearView ? weather.mono : 0,
+        weather.snow,
+      );
       for (let [n, v] of Object.entries({ eye, rt, fw, up })) gl.uniform3fv(loc(p, n), v);
       gl.uniform2f(loc(p, 'lens'), zoom * aspect, zoom);
-      gl.uniform1f(loc(p, 'clock'), session.time);
+      gl.uniform1f(loc(p, 'clock'), weather.clock);
       gl.uniform4f(loc(p, 'car'), taxi.x, taxi.z, sin(taxi.yaw), cos(taxi.yaw));
-      gl.uniform4f(loc(p, 'fx'), taxi.lightsOn, taxi.brake, taxi.boost, taxi.speed);
+      gl.uniform4f(
+        loc(p, 'fx'),
+        taxi.lightsOn,
+        taxi.brake,
+        art.preview ? camera.boost : taxi.boost,
+        art.preview ? camera.speed * taxi.handling.speedLimit : taxi.speed,
+      );
     }
     function scene(rear) {
+      rearView = rear;
       gl.clear(gl.DEPTH_BUFFER_BIT | gl.COLOR_BUFFER_BIT);
       gl.disable(gl.DEPTH_TEST);
       setup(sky);
@@ -141,21 +161,41 @@ function createRenderer(
       gl.uniform1i(loc(solid, 'pine'), 1);
       gl.uniform4fv(loc(solid, 'flash'), particles.flash);
       gl.uniform1i(loc(solid, 'vehicle'), 0);
+      const visible = near.filter((t) => (t.X - eye[0]) * ox + (t.Z - eye[2]) * oz > -91);
+      const distance = (t) => sq(t.X - eye[0]) + sq(t.Z - eye[2]);
+      visible.sort((a, b) => distance(a) - distance(b));
+      // Occlude hidden streets before running the expensive material and light loops.
+      if (!rear) {
+        gl.colorMask(false, false, false, false);
+        gl.uniform1i(loc(solid, 'depthOnly'), 1);
+        for (const tile of visible) tile.mesh.draw();
+        gl.uniform1i(loc(solid, 'depthOnly'), 0);
+        gl.colorMask(true, true, true, true);
+        gl.depthFunc(gl.LEQUAL);
+      }
       gl.uniform1i(loc(solid, 'ground'), 1);
       gl.bindVertexArray(null);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       gl.uniform1i(loc(solid, 'ground'), 0);
-      for (let t of near) if ((t.X - eye[0]) * ox + (t.Z - eye[2]) * oz > -91) t.mesh.draw();
+      for (const tile of visible) tile.mesh.draw();
+      gl.depthFunc(gl.LESS);
       drawActors(rear);
       setup(particle);
       if (rear) particles.drawParticles();
       else {
         particles.effects(dt, eye);
-        develop();
+        develop(hasSurface, Math.tan(pitch) * zoom);
       }
     }
     scene(false);
-    if (session.running && !session.hidden && !camera.shooting && camera.mirrorOn && innerWidth > 690) {
+    if (
+      session.running &&
+      !session.hidden &&
+      !camera.shooting &&
+      camera.mirrorOn &&
+      !art.preview &&
+      innerWidth > 690
+    ) {
       let W = cv.width,
         H = cv.height,
         w = Math.round(W * 0.34),
@@ -181,11 +221,9 @@ function createRenderer(
   }
   return {
     render,
-    get scale() {
-      return pRatio;
-    },
-    reduceResolution() {
-      pRatio *= 0.84;
+    adaptResolution(fps) {
+      if (lastQuality !== 'auto' || fps >= 38 || pRatio <= 0.55) return;
+      pRatio = max(0.55, pRatio * max(0.73, Math.sqrt(fps / 42)));
       resize();
     },
   };

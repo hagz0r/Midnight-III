@@ -67,6 +67,7 @@ function createRaces({ weather, session, trip, taxi, trafficState, camera }, aud
       if (session.race.pts.some((p, j) => j % 4 === 0 && hypot(c.x - p.a, c.z - p.b) < 11))
         trafficState.yieldingCars.delete(key);
     VehiclePhysics.resetMotion(taxi);
+    camera.cut = true;
     rewards.cancelDrift();
     taxi.nitro = 1;
     taxi.nitroCooldown = 0;
@@ -220,6 +221,7 @@ function createRaces({ weather, session, trip, taxi, trafficState, camera }, aud
       if (won) {
         raceWins++;
         trip.earned += 100;
+        session.events.push({ type: 'victory' });
         playFX('clap', 0.26, 1.09, 0, 1.58);
       }
       session.hint(

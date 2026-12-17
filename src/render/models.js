@@ -5,7 +5,7 @@ function createModels({ session }, geometry) {
   const { min, max, floor, sin, PI } = Math;
   const { quad, pole, box, label, mesh } = geometry;
   const { glass, black, chrome, nickel, ink, metal, red, gold, cream } = Materials;
-  function auto(paint, taxi = true, hero = false) {
+  function auto(paint, taxi = true, hero = false, interior = false) {
     const body = [
       [-2.71, 0.87, 0.35, 0.947],
       [-2.627, 1.025, 0.285, 1.004],
@@ -57,6 +57,23 @@ function createModels({ session }, geometry) {
     }
 
     loft(body, paint, 2);
+    if (interior) {
+      // Reuse the painted bonnet. Only the interior trim faces the driver's eye.
+      box(0, 1.035, 0.79, 1.94, 0.188, 0.62, ink);
+      box(0, 1.132, 0.91, 1.86, 0.014, 0.024, nickel, 2);
+      box(-0.36, 1.145, 0.68, 0.55, 0.09, 0.29, black);
+      for (const side of [-1, 1]) {
+        pole([side * 0.95, 1.05, 1.13], [side * 0.84, 1.64, 0.52], 0.052, ink);
+        box(side * 1.03, 1.16, 0.75, 0.19, 0.13, 0.085, metal, 2, side * 0.28);
+      }
+      const rim = (angle) => [
+        -0.36 + sin(angle) * 0.218,
+        1.096 + Math.cos(angle) * 0.21,
+        0.45 + Math.cos(angle) * 0.045,
+      ];
+      for (let i = 0; i < 32; i++) pole(rim((i * PI) / 16), rim(((i + 1) * PI) / 16), 0.017, black);
+      return mesh();
+    }
     const roof = [
       [-1.69, 0.949, 0.928, 1.093],
       [-1.394, 0.897, 0.94, 1.398],
@@ -161,6 +178,7 @@ function createModels({ session }, geometry) {
     return mesh();
   }
   const carmesh = auto(gold, true, true),
+    cockpit = auto(gold, true, true, true),
     fleet = [
       auto(gold),
       auto([0.134, 0.186, 0.199], false),
@@ -280,5 +298,5 @@ function createModels({ session }, geometry) {
   box(0, 1.273, -0.59, 0.057, 0.412, 1.156, glass, 3);
   box(0, 1.513, -0.59, 0.08, 0.048, 1.166, gold, 2);
   const doorPanel = mesh();
-  return { carmesh, fleet, doorPanel, passengerMesh, pedestrians };
+  return { carmesh, cockpit, fleet, doorPanel, passengerMesh, pedestrians };
 }

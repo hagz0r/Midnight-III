@@ -163,6 +163,7 @@ function createFares({ trip, session, taxi }, audio) {
         trip.exitPt = [taxi.x + cos(taxi.yaw) * 1.66, taxi.z - sin(taxi.yaw) * 1.66];
         trip.target = null;
         trip.earned += Math.round(trip.fare * 100) / 100;
+        session.events.push({ type: 'fare', amount: trip.fare });
         trip.rides++;
         trip.riding = false;
         door();

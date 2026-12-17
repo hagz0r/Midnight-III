@@ -1,0 +1,170 @@
+body:has(#director[open]) :is(#world, #animation, #shade) {
+  width: calc(100% - 376px);
+}
+#director {
+  --gold: #ffc461;
+  margin: 0 0 0 auto;
+  padding: 0 18px;
+  max-width: 100%;
+  width: 376px;
+  max-height: 100%;
+  height: 100%;
+  background: #100e0bf5;
+  color: #fff1d0;
+  color-scheme: dark;
+  border: 0;
+  border-left: 1px solid #ffc46144;
+  box-shadow: -10px 0 36px #08050155;
+  font-size: 14px;
+}
+#director[open] {
+  display: flex;
+  flex-direction: column;
+}
+#director::backdrop {
+  background: transparent;
+}
+#director h2 {
+  margin: 0;
+  font-size: 21px;
+  letter-spacing: -0.03em;
+}
+#director select,
+#director button {
+  font: inherit;
+  color: inherit;
+  border-radius: 4px;
+  padding: 8px 10px;
+  background: #2a231b;
+  border: 1px solid #ffdc9b3b;
+}
+#director select {
+  max-width: 60%;
+  color: var(--gold);
+}
+#director button:hover,
+#director button:focus-visible {
+  border-color: var(--gold);
+  background: #47321a;
+}
+#director button:focus-visible,
+#director input:focus-visible,
+#director summary:focus-visible {
+  outline: 1px solid var(--gold);
+  outline-offset: 2px;
+}
+#director #closeDirector {
+  color: #161009;
+  background: var(--gold);
+}
+#directorBody,
+#directorBody * {
+  touch-action: pan-y;
+}
+#directorBody {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+  scrollbar-color: #675237 transparent;
+  scrollbar-width: thin;
+  padding-right: 7px;
+  border-block: 1px solid #ffe3b427;
+}
+#director details {
+  margin-top: 12px;
+  border-top: 1px solid #ffe3b427;
+}
+#director summary {
+  cursor: pointer;
+  padding: 15px 0 3px;
+  font-weight: bold;
+  color: var(--gold);
+}
+#director label,
+.directorBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+}
+.directorBar {
+  padding: 12px 0;
+}
+#director label {
+  min-height: 30px;
+  margin-top: 4px;
+}
+#director .directorBar label {
+  margin: 0;
+}
+#directorBody .directorBar {
+  padding: 5px 0;
+}
+#director .tuning {
+  display: grid;
+  font-size: 13px;
+  grid-template-columns: 1.65fr 1fr 43px;
+  font-variant-numeric: tabular-nums;
+}
+#director output {
+  text-align: right;
+  color: var(--gold);
+}
+#director input {
+  max-width: 100%;
+  accent-color: var(--gold);
+  cursor: pointer;
+  margin: 0;
+  touch-action: none;
+}
+#director input[type='range'] {
+  width: 100%;
+  min-width: 0;
+}
+#director input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+}
+#director small {
+  display: block;
+  line-height: 1.5;
+  font-size: 12px;
+  color: #cbbca6;
+  margin: 7px 0;
+}
+#director #artStatus:empty {
+  margin: 0;
+}
+#artExport,
+#artImport {
+  flex: 1;
+}
+#artReset {
+  width: 100%;
+  margin: 14px 0;
+}
+@media (max-width: 740px) and (orientation: portrait), (max-width: 540px) {
+  body:has(#director[open]) :is(#world, #animation, #shade) {
+    width: 100%;
+    height: 49%;
+  }
+  #director {
+    width: 100%;
+    margin: auto 0 0;
+    height: 51%;
+    border-top: 1px solid #ffc46144;
+    padding: 0 12px;
+  }
+  #director .directorBar {
+    padding: 6px 0;
+  }
+}
+@media (max-width: 740px) {
+  #director {
+    font-size: 12px;
+  }
+  #director button,
+  #director select {
+    padding: 7px;
+  }
+}

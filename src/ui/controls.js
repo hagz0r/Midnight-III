@@ -1,7 +1,7 @@
 'use strict';
 
 function bindControls(
-  { session, trafficState, taxi, camera, trip, weather },
+  { session, trafficState, taxi, camera, trip, weather, art },
   cv,
   lifecycle,
   audio,
@@ -85,7 +85,12 @@ function bindControls(
       4,
     );
   };
-  $('cam').onclick = () => (camera.mode = 1 - camera.mode);
+  function switchCamera() {
+    camera.mode = (camera.mode + 1) % CameraModes.length;
+    $('cam').title = CameraModes[camera.mode] + ' · C';
+    if (session.running) session.hint(CameraModes[camera.mode], 1.1);
+  }
+  $('cam').onclick = switchCamera;
   $('pause').onclick = $('back').onclick = togglePause;
   $('radio').onclick = musicToggle;
   $('next').onclick = () => {
@@ -118,6 +123,7 @@ function bindControls(
     ShiftRight: 'ShiftLeft',
   };
   addEventListener('keydown', (e) => {
+    if (art.preview) return;
     if (e.metaKey || e.altKey || e.ctrlKey) return;
     let k = keys[e.code] || e.code;
     if (['Space', 'KeyW', 'KeyS', 'KeyA', 'KeyD', 'ShiftLeft'].includes(k)) e.preventDefault();
@@ -180,7 +186,7 @@ function bindControls(
       run();
       musicToggle();
     }
-    if (k === 'KeyC') camera.mode = 1 - camera.mode;
+    if (k === 'KeyC') switchCamera();
     if (k === 'KeyL') taxi.lightsOn = 1 - taxi.lightsOn;
     if (k === 'KeyH') {
       $('hud').hidden = session.hidden = !session.hidden;
@@ -220,6 +226,7 @@ function bindControls(
         };
   }
   cv.onpointerdown = (e) => {
+    if (art.preview) return;
     if (camera.shooting) {
       orbitStart(e);
       return;

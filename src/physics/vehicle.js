@@ -69,11 +69,12 @@ const VehiclePhysics = (() => {
   function steering(car, controls, speed, slip, dt) {
     const { turn = 0, handbrake } = controls;
     const counter = turn * slip < -0.1;
-    const response = counter || !turn ? 16 : 10.8 - min(speed * 0.075, 4);
+    const response = counter || !turn ? 23 : 16 - min(speed * 0.11, 6);
     car.steer = lerp(car.steer, turn, 1 - exp(-response * dt));
-    const input = car.steer * abs(car.steer);
+    const input = car.steer * (0.72 + 0.28 * abs(car.steer));
     const lock = car.handling.steeringLock;
-    const limit = lock / (1 + (speed * speed) / 225);
+    const sensitivity = lerp(415, 275, smooth((speed - 18) / 20));
+    const limit = lock / (1 + (speed * speed) / sensitivity);
     const extra = handbrake ? 0.55 : counter ? 0.42 : car.drift * 0.21;
     return input * lerp(limit, lock, extra);
   }
@@ -90,7 +91,7 @@ const VehiclePhysics = (() => {
     const spec = car.handling;
     const { rain = 0, ice = 0, curb = 0 } = surface;
     const roadGrip = 1 - 0.11 * rain - 0.36 * ice - 0.14 * curb;
-    const grip = spec.grip * roadGrip;
+    const grip = spec.grip * roadGrip * lerp(1.43, 1, handbrake ? 1 : car.drift);
     const frontArm = spec.wheelbase * (1 - spec.frontWeight);
     const rearArm = spec.wheelbase * spec.frontWeight;
     const transfer = (spec.centreHeight * car.acceleration) / (9.81 * spec.wheelbase);
@@ -100,7 +101,8 @@ const VehiclePhysics = (() => {
     const brake = braking ? -sign(car.speed) * spec.brakeForce * roadGrip : 0;
     const frontDrive = clamp(brake * spec.brakeBias, -frontGrip, frontGrip);
     const torque = spec.acceleration[car.gear] * (car.shiftDelay ? 0.46 : 1);
-    const pull = pedal * (pedal > 0 ? torque : 5.8);
+    const cornering = smooth((abs(car.steer) - 0.48) / 0.52) * (1 - car.drift);
+    const pull = pedal * (pedal > 0 ? torque * (1 - 0.72 * cornering) : 5.8);
     const request = braking ? brake * (1 - spec.brakeBias) : pull;
     const rearDrive = handbrake
       ? -sign(car.speed) * rearGrip * 0.96
@@ -137,7 +139,7 @@ const VehiclePhysics = (() => {
 
     const steerAngle = steering(car, controls, speed, slip, dt);
     const fast = smooth((car.speed - 5) / 6);
-    const sustain = throttle * smooth((abs(slip) - 0.06) / 0.15) * abs(car.steer);
+    const sustain = throttle * smooth((abs(slip) - 0.06) / 0.15) * abs(car.steer) * smooth(car.drift / 0.25);
     const breakingLoose = fast * (handbrake ? 1 : sustain);
     const response = breakingLoose > car.drift ? 12 : 4.8;
     car.drift = lerp(car.drift, breakingLoose, 1 - exp(-response * dt));
@@ -155,7 +157,8 @@ const VehiclePhysics = (() => {
     const drag = 0.56 + speed * speed * (throttle ? 0.0039 : 0.0056);
     const hill = speed > 0.4 ? 9.81 * sin(surface.grade ?? 0) * cos(car.heading) : 0;
     const acceleration = thrust * cos(slip) - lateral * sin(slip) - hill;
-    const nextSpeed = car.speed + acceleration * dt;
+    const previousSpeed = car.speed;
+    const nextSpeed = previousSpeed + acceleration * dt;
     if ((braking || handbrake) && speed <= abs(acceleration) * dt + 0.15) {
       stop(car);
       if (reverse && !throttle && !handbrake) car.hold = 0.35;
@@ -163,7 +166,8 @@ const VehiclePhysics = (() => {
     }
     const rolling = sign(nextSpeed) * max(0, abs(nextSpeed) - drag * dt);
     car.speed = clamp(rolling, -spec.reverseLimit, spec.speedLimit);
-    car.acceleration = lerp(car.acceleration, acceleration, 1 - exp(-9 * dt));
+    const actual = (car.speed - previousSpeed) / dt;
+    car.acceleration = lerp(car.acceleration, actual, 1 - exp(-9 * dt));
 
     // At walking speed the geometric steering model avoids dividing by very
     // small velocities. Above it the front and rear moments steer the body.

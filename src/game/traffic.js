@@ -48,7 +48,7 @@ function createTraffic({ taxi, trafficState, session, trip, bonus }, audio, race
     const closing = resolveContact(taxi, i, j, otherSpeed);
     taxi.x += i * depth;
     taxi.z += j * depth;
-    if (closing > 1.3) dent(closing);
+    if (closing > 1.3) dent(closing, i, j);
   }
   function prepareRival(dt, all) {
     if (

@@ -1,5 +1,39 @@
 'use strict';
 
+function createRenderTarget(gl, unit) {
+  const texture = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  for (const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) {
+    gl.texParameteri(gl.TEXTURE_2D, axis, gl.CLAMP_TO_EDGE);
+  }
+  const framebuffer = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  let width, height;
+  return {
+    resize(w, h) {
+      width = Math.max(1, Math.round(w));
+      height = Math.max(1, Math.round(h));
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    },
+    begin() {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+      gl.viewport(0, 0, width, height);
+      gl.disable(gl.DEPTH_TEST);
+    },
+    end() {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+    },
+  };
+}
+
 function createPrograms(gl) {
   function prog(v, f) {
     let p = gl.createProgram();
@@ -33,6 +67,9 @@ return 2.4*sin(z*.018)+1.2*cos(z*.033)+amp*sin(p*3.14159265)*sin(p*3.14159265);}
 vec2 carSpace(vec3 p){vec2 t=p.xz-car.xy;return vec2(dot(t,vec2(car.w,-car.z)),dot(t,car.zw));}
 float texNoise(vec2 x){return texture(tex,x/256.).r;}
 float sq(float v){return v*v;}
+uniform vec4 climateFX; // world wind XZ, monochrome, heat
+uniform vec4 hazeFX; // fog density, Hollywood, rear monochrome, airborne snow
+vec3 rearGrade(vec3 rgb) { return mix(rgb, vec3(dot(rgb,vec3(.299,.587,.114))), hazeFX.z); }
 uniform vec3 fogCol;uniform vec4 weather;uniform float oldTown;uniform vec4 modeFX;
 `;
 
@@ -82,60 +119,14 @@ tower+=vec3(.189,.087,.025)*step(.73,fract(q));
 tower+=vec3(.49,.33,.16)*step(.72,fract(h*174.))*step(.59,fract(q*6.))*step(.61,texNoise(floor(vec2(q*6.,h*174.))));
 dusk=mix(dusk,tower,.81);}}
 c=mix(c,dusk,modeFX.x);}
-col=vec4(c,1.);}`,
+c=mix(c,vec3(.82,.84,.83)+.39*(w-.5),climateFX.z*.65);
+c=mix(c,mix(fogCol,vec3(.62,.67,.71),h*.6)+(w-.5)*.24,oldTown*.8);
+c+=climateFX.w*vec3(.33,.17,.028)*pow(max(0.,dot(r,normalize(vec3(-.6,.48,.7)))),9.);
+col=vec4(rearGrade(c),1.);}`,
   );
-  const post = prog(
-    sv,
-    `
-in vec2 uv;out vec4 pixel;
-uniform sampler2D film;
-uniform vec4 grade;uniform vec2 styling;uniform float sunHeat;
-uniform vec4 settings;
-float random(vec2 p){vec3 a=fract(p.xyx*.1031);a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}
-void main(){
-vec2 q=uv*.5+.5;
-float vig=dot(uv,uv);
-vec2 chroma=uv*vig*(.00064+.0016*grade.w);
-vec3 c=textureLod(film,q,0.).rgb;
-c.r=mix(c.r,textureLod(film,q+chroma,0.).r,.72);
-c.b=mix(c.b,textureLod(film,q-chroma,0.).b,.72);
-vec3 blur=textureLod(film,q,2.2).rgb;
-vec3 hal=textureLod(film,q,4.4).rgb;
-vec3 wide=textureLod(film,q,6.1).rgb;
-float day=grade.x,bw=grade.y;
-float m=1.-day*.79;
-c=mix(c,textureLod(film,q,1.).rgb,.145+settings.w*.17);
-c+=m*(max(blur-.26,0.)*.268+max(hal-.214,0.)*.237+max(wide-.2,0.)*.139)*vec3(1.3,.94,.72);
-c=mix(c,(c+textureLod(film,q-uv*.008,1.).rgb+textureLod(film,q-uv*.016,2.).rgb)/3.,settings.w*min(1.,vig));
-c*=vec3(1.04,1.,.901)+vec3(-.14,.026,.122)*grade.z+vec3(-.097,.07,.068)*grade.w;
-c=(c-.17)*(1.126+.038*bw)+.17;
-c=1.-exp(-max(c,vec3(0.))*1.28);
-c+=.132*smoothstep(.51,1.,c);
-float luma=dot(c,vec3(.299,.587,.114));
-c=mix(c,vec3(luma),bw);
-c*=1.-.198*vig;
-float cel=styling.x;
-if(cel>.001){
-vec2 d=1.08/vec2(textureSize(film,0));
-vec3 dx=textureLod(film,q+vec2(d.x,0),.42).rgb-textureLod(film,q-vec2(d.x,0),.42).rgb;
-vec3 dy=textureLod(film,q+vec2(0,d.y),.42).rgb-textureLod(film,q-vec2(0,d.y),.42).rgb;
-float edge=smoothstep(.28,.64,max(length(dx),length(dy)));
-vec3 base=textureLod(film,q,0.).rgb;
-vec3 cartoon=base*vec3(1.04,1.04,1.06)+max(blur-.54,0.)*.32+max(hal-.49,0.)*.25;
-cartoon=mix(cartoon,vec3(.032,.019,.099),edge*(1.-smoothstep(.52,1.1,luma))*.94);
-cartoon*=1.-.061*vig;
-c=mix(c,cartoon,cel);}
-if(styling.y>.001){
-float streak=step(.956,random(vec2(floor(atan(uv.y,uv.x)*200.),floor(settings.x*13.))));
-c=mix(vec3(luma),c,1.+.26*styling.y)+styling.y*streak*smoothstep(.49,1.45,vig)*(.06+.33*cel);
-}
-c=mix(c,c*vec3(1.13,1.035,.79)+vec3(.065,.03,.005),sunHeat);
-vec2 cell=gl_FragCoord.xy*settings.z+floor(settings.x*24.)*vec2(32.8,67.3);
-float n=random(floor(cell))+random(floor(cell*.683))-.998;
-c+=n*(.043+.085*sqrt(max(luma,0.))+.044*bw)*settings.y*(1.-cel*.71);
-pixel=vec4(max(c,vec3(.007)),1.);
-}`,
-  );
+  const post = prog(sv, filmShader);
+  const rays = prog(sv, raysShader);
+  const surface = createLensProgram(prog);
   const film = gl.createTexture();
   gl.activeTexture(gl.TEXTURE3);
   gl.bindTexture(gl.TEXTURE_2D, film);
@@ -152,38 +143,48 @@ uniform bool vehicle,ground;uniform vec4 body;uniform vec4 poseFX;
 out vec3 wp,n,c,info;
 void main(){
 if(ground){
-vec2 uv=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);
-wp=fw+rt*uv.x/lens.x+up*uv.y/lens.y;
-n=vec3(0.,1.,0.);c=vec3(1.);info=vec3(0.);gl_Position=vec4(uv,0.,1.);return;}
+// Project a horizontal plane so the GPU can reject hidden fragments early.
+vec2 corner=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;
+wp=vec3(eye.x+corner.x*640.,0.,eye.z+corner.y*640.);
+n=vec3(0.,1.,0.);c=vec3(1.);info=vec3(0.);gl_Position=project(wp);return;}
 wp=pos;n=norm;c=tint;info=extra;
 if(vehicle){
 float s=poseFX.y,d=poseFX.z;wp=pos;wp.y+=s*pos.z+d*pos.x+poseFX.x+poseFX.w;wp.x-=d*(pos.y-.42);wp.z-=s*(pos.y-.42);mat2 rot=mat2(body.w,-body.z,body.z,body.w);
 wp.xz=rot*wp.xz+body.xy;n.xz=rot*norm.xz;
 }
-if(extra.z==7.)wp+=rt*extra.x; if(extra.z==26.)wp+=rt*extra.x*c.x+vec3(0.,extra.y*c.y,0.);
+if(extra.z==7.) {
+  wp+=rt*extra.x;
+  wp.xz+=climateFX.xy*(1.-extra.y)*(.053+.012*sin(clock*2.+pos.x*.55));
+}
+if(extra.z==27.) wp.xz+=climateFX.xy*extra.y*(.032+.01*sin(clock*4.+pos.x*2.));
+if(extra.z==10.) wp.xz+=climateFX.w*vec2(.31,.18)*sin(clock*1.6+pos.x*.35+pos.z*.26);
+ if(extra.z==26.)wp+=rt*extra.x*c.x+vec3(0.,extra.y*c.y,0.);
 gl_Position=project(wp);}`,
     common +
       `
 in vec3 wp,n,c,info;
 uniform int role;uniform float available;uniform vec3 lamps[10],beacons[12],neons[12];uniform sampler2D signs;
 uniform sampler2D pine;
+uniform bool depthOnly;
 uniform vec4 flash;
 out vec4 col;
 void main(){
 int kind=int(info.z+.5);
-vec3 worldPos=wp;
-gl_FragDepth=gl_FragCoord.z;
-if(kind==0){
- if(wp.y>=-.00001)discard;
- float depth=-eye.y/wp.y;
- if(depth>=342.)discard;
- worldPos=eye+depth*wp;worldPos.y=0.;
- gl_FragDepth=.5*(1.+1.00055-.19/depth);
+if(depthOnly){
+  // Cutout trees and blossoms need their alpha test in the colour pass.
+  if(kind==7||kind==26)discard;
+  col=vec4(0.);
+  return;
 }
+vec3 worldPos=wp;
+if(kind==0 && dot(worldPos-eye,fw)>=342.)discard;
 vec3 N=normalize(n),V=normalize(eye-worldPos),base=c;
 vec2 p=worldPos.xz;
 float dist=length(worldPos-eye);
-float mist=1.-exp(-sq(dist*(.0092+weather.y*.005)));
+float mist=1.-exp(-sq(dist*(.0092+weather.y*.0035+hazeFX.w*.002)*hazeFX.x));
+float heatMask=0.;
+float canal=oldTown*hazeFX.x*(.52+.48*texNoise(p*.061+clock*vec2(.068,.021)));
+mist+=min(1.-mist,canal*.22*smoothstep(5.,33.,dist)*exp(-abs(worldPos.y)*.31));
 bool quiet=kind>=32&&kind<=37;if(quiet)kind-=20;
 float day=weather.x,ice=weather.y,vegas=weather.z,hk=weather.w;
 float wet=0.;float fine=0.;float glossy=0.;
@@ -229,7 +230,8 @@ float frost=.68+.31*rough+.143*fine;
 asphalt=mix(asphalt,asphalt*.68+vec3(.61,.68,.7)*(.18+.62*slush+.4*fringe),ice);
 vec3 sidewalk=vec3(.29+.099*rough+.076*fine)*(.76+.24*step(.023,min(fract(p.x),fract(p.y))));
 base=mix(mix(sidewalk,vec3(frost),ice),asphalt,road);
-wet=road*(1.-.63*ice)*(.88-.43*vegas-.3*oldTown)*(.61+.41*rough);
+wet=road*(.16+.86*hazeFX.y+.6*hk+.14*ice+.12*oldTown)*(.61+.41*rough);
+heatMask=road*smoothstep(11.,52.,dist)*(1.-smoothstep(122.,198.,dist));
 fine=.41*fine+.7*(rough-.5);
 N=normalize(vec3(.14*fine,1.,.12*(texNoise(p*31.)-.49)));
 }
@@ -260,6 +262,7 @@ if(kind==16)power=smoothstep(.87,.89,lit);
 if(kind==15)power=.66+.29*lit;
 vec3 light=lit>.875?vec3(.35,.63,.586):vec3(.955,.663,.345);
 if(kind==15)light=vec3(1.,.53,.12);
+light=mix(light,vec3(1.,.61,.21)*1.44,ice);
 win=light*power*frame*shade2*(.29+.67*texNoise(floor(cell)+4.5))*(1.-day*.66);
 if(f.x<.016||f.y<.012)base*=.45;
 }}
@@ -276,7 +279,8 @@ if(worldPos.y>2.41)win+=.235;
 if(quiet){win*=.124;base*=.66;}
 float sun=max(0.,dot(N,normalize(vec3(-.61,.52,.47))));
 vec3 moon=mix(vec3(.157,.171,.177),vec3(.68,.714,.76),day);
-vec3 color=base*moon*(.47+.52*max(0.,N.y)+sun*.44)+win;
+vec3 color=base*moon*(.47+.52*max(0.,N.y)+sun*(.44-.31*oldTown))+win;
+color+=base*climateFX.w*vec3(.31,.16,.034)*sun;
 if(kind==2||kind==3){
 vec3 R=reflect(-V,N);
 float fres=pow(1.-abs(clamp(dot(N,V),-1.,1.)),3.);
@@ -286,6 +290,8 @@ env+=vec3(.66,.82,.72)*(.32*exp(-abs(R.y-.24)*46.)+.64*pow(max(0.,dot(R,normaliz
 color=base*(.241+.44*day+.103*max(N.y,0.))+env*(kind==2?.29:.45)+env*fres*.64;glossy=1.;
 }
 vec3 orange=mix(vec3(1.,.838,.484),vec3(.34,1.,.73),hk);
+orange=mix(orange,vec3(1.23,.68,.26),hazeFX.y);
+orange=mix(orange,vec3(.58,.78,1.32),ice);
 for(int i=0;i<10;i++){
 vec3 L=lamps[i]-worldPos;float d=dot(L,L);if(d>625.)continue;
 vec3 l=L*inversesqrt(max(.01,d));float v=max(0.,dot(N,l));float area=max(0.,1.-d/625.);
@@ -334,11 +340,20 @@ float ao=length(max(abs(b)-vec2(.88,2.02),0.));
 color*=.114+.886*smoothstep(0.,.81,ao);
 }}
 if(kind==11)color*=.71+.27*texNoise(p*3.)+.18*texNoise(p*37.);
-if(kind==10)color*=1.-.76*exp(-dot(info.xy,info.xy)*4.9);
+if(kind==10) {
+  float leaves=texNoise(p*2.8+vec2(.13,.21)*clock)*climateFX.w;
+  color*=1.-(.76-.37*leaves)*exp(-dot(info.xy,info.xy)*4.9);
+}
 if(kind==22)color=vec3(.133,.216,.229)+.19*rough+.036*sin(p.y*31.+rough*8.+clock*2.);
+if(kind==22)color=mix(color,fogCol,clamp(canal*.49,0.,.75));
 if(kind==19)color=c*(.17+.83*available);
 if(kind==4)color=c*(1.-.37*day);
 if(kind==20||kind==21){float glyph=texture(signs,info.xy).r;color=c*glyph*(kind==21?.16+.84*available:1.);color+=vec3(.025,.012,.01);}
+if(kind==4||kind==20) {
+  color=mix(color,vec3(color.r+.14*color.b,color.g*.71,color.b*.54),hazeFX.y);
+  vec3 marquee=mix(vec3(1.27,.1,.036),vec3(1.26,.79,.19),smoothstep(.2,.7,c.g));
+  color=mix(color,marquee*max(color.r,max(color.g,color.b)),vegas*.88);
+}
 if(role==2)color+=base*.43;
 if(kind==5)color=c*(1.+(role==1?fx.y:0.)*1.33);
 if(kind==6)color=c*(.15+.85*(role==1?fx.x:1.));
@@ -368,30 +383,64 @@ if(kind==14)cel+=step(.26,color)*vec3(.22,.12,.054);}
 if(roadway)cel=vec3(.095,.097,.205)+color*.8;
 if(kind==25)cel=color*1.14+vec3(.027,.015,.047);
 color=mix(color,cel,modeFX.x);}
-col=vec4(mix(color,fogCol,mist*(kind==25?.31:kind==4||kind==20?.86:1.)),1.);
+vec3 sceneColor=mix(color,fogCol,mist*(kind==25?.31:kind==4||kind==20?.86:1.));
+col=vec4(rearGrade(sceneColor),1.-heatMask*climateFX.w);
 }`,
   );
   const particle = prog(
     common +
       `
 layout(location=0)in vec3 pos;layout(location=1)in vec3 rgb;layout(location=2)in vec3 detail;layout(location=3)in vec2 corner;
-out vec3 c;out vec2 uv;out float style;
+out vec3 c;out vec2 uv;flat out float style;
 void main(){
 vec2 v=corner;
-vec4 center=project(pos);if(detail.z>2.5)v.x+=v.y*.24*detail.y/detail.x;
+vec4 center=project(pos);if(detail.z==3.) v.x+=v.y*.24*detail.y/detail.x;
+if(detail.z==2.) {
+  vec2 air=climateFX.xy-car.zw*fx.w;
+  v.x+=v.y*clamp(dot(air,rt.xz)*.023,-.74,.74);
+  v+=v.y*clamp(dot(air,fw.xz)*.008,-.36,.36)*center.xy/max(.2,center.w);
+}
+if(detail.z==4.) {
+  float angle=pos.x+clock*2.+sin(pos.z*.31+clock*2.5);
+  v=mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*v;
+}
 gl_Position=center+vec4(v*detail.xy*lens,0.,0.);
-uv=corner;c=rgb*(1.-smoothstep(112.,245.,center.w));style=detail.z;
+uv=corner;c=rearGrade(rgb)*(1.-smoothstep(112.,245.,center.w));style=detail.z;
 }`,
     `
-in vec3 c;in vec2 uv;in float style;
+in vec3 c;in vec2 uv;flat in float style;
 out vec4 col;
 void main(){
 float d=dot(uv,uv);float a=0.;
 if(style<.5)a=max(0.,exp(-d*4.)-.019);
 else if(style<1.5)a=(1.-smoothstep(.16,1.,d))/(1.+d*18.)+.55*exp(-d*280.);
-else a=1.-smoothstep(.12,.98,d);
-col=vec4(c*a,1.);}`,
+else if(style<2.5) a=(1.-smoothstep(.07,.99,d))*(.82+.18*cos(atan(uv.y,uv.x)*6.));
+else if(style<3.5) a=1.-smoothstep(.12,.98,d);
+else if(style==6.) {
+  vec2 p=abs(mat2(.839,-.545,.545,.839)*uv);
+  float major=exp(-p.y*95.)*(1.-smoothstep(0.,.98,p.x));
+  float minor=exp(-p.x*81.)*(1.-smoothstep(0.,.62,p.y));
+  a=1.38*major+.62*minor;
+}
+else {
+  if(style<4.5) {
+    float leaf=abs(uv.y+.2*sin(uv.x*3.))+.79*abs(uv.x);
+    a=1.-smoothstep(.64,.81,leaf);
+  } else {
+    float wing=abs(uv.y-.64*abs(uv.x)+.29);
+    a=(1.-smoothstep(.08,.27,wing))*(1.-smoothstep(.57,1.,abs(uv.x)));
+  }
+  col=vec4(c*a,a*.91);
+  return;
+}
+col=vec4(c*a,0.);}`,
   );
-  const loc = (p, k) => gl.getUniformLocation(p, k);
-  return { sky, solid, particle, film, post, loc };
+  const uniforms = new Map();
+  function loc(program, key) {
+    if (!uniforms.has(program)) uniforms.set(program, new Map());
+    const addresses = uniforms.get(program);
+    if (!addresses.has(key)) addresses.set(key, gl.getUniformLocation(program, key));
+    return addresses.get(key);
+  }
+  return { sky, solid, particle, film, post, surface, rays, loc };
 }

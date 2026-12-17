@@ -7,6 +7,22 @@ function createDistrictBuilder(geometry) {
   const { rng, TAU } = GameMath;
   const { world, offset, localZ, dimRoad, avenue, warp, bend, fork, arch } = Roads;
   let lights, poles, crowds, lamps, actors, fixtures;
+  function grass(x, z) {
+    // Separate seed keeps the neighbourhood layout independent of detail level.
+    const random = rng(Math.round(x * 823 + z * 173));
+    for (let i = 0; i < 13; i++) {
+      const a = x + random() * 1.7;
+      const b = z + random() * 1.7;
+      const top = 0.46 + random() * 0.54;
+      for (const [dx, y, dz] of [
+        [-0.052, 0.12, 0],
+        [0.06, 0.12, 0.035],
+        [0.12, top, 0.13],
+      ]) {
+        buf.push(a + dx, y, b + dz, 0, 1, 0, 0.39, 0.33, 0.16, 0, (y - 0.12) * 3, 27);
+      }
+    }
+  }
   function shadow(x, z, w, d) {
     for (let i of [0, 1, 2, 0, 2, 3]) {
       let a = i === 1 || i === 2 ? 1 : -1,
@@ -352,6 +368,7 @@ function createDistrictBuilder(geometry) {
             for (let q = 0; q < 2; q++) {
               let [p, _, w] = pos(t + q * 4, 10.1 + r() * 1.45);
               tree(p, w, 6 + r() * 8);
+              if (D === 5) grass(p - 1, w - 1);
             }
           }
         }

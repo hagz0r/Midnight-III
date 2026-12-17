@@ -1,9 +1,9 @@
 'use strict';
 
-function createDriving({ taxi, session, trip, bonus, weather, camera }, audio, rewards, cityTiles) {
+function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, cityTiles) {
   const { abs, exp, max, min, cos, PI, sin } = Math;
   const { lerp, clamp, smooth } = GameMath;
-  const { playFX, sound } = audio;
+  const { playFX } = audio;
   const { roadAngle, delta, warp, avenue, bridgeAxis, localZ, fork, arch, incline } = Roads;
   const { dent } = rewards;
   const { near } = cityTiles;
@@ -64,14 +64,13 @@ function createDriving({ taxi, session, trip, bonus, weather, camera }, audio, r
         handbrake: Boolean(Space),
         nitro,
       },
-      { rain: weather.rain, ice: weather.ice, grade: taxi.deckSlope, curb: taxi.curbLevel },
+      { rain: weather.wetRoad, ice: weather.icyRoad, grade: taxi.deckSlope, curb: taxi.curbLevel },
       dt,
     );
     if (taxi.gear > previousGear) playFX('door', 0.115, 1.72, 0, 0.127, 0, 970);
     followRoad(dt);
     moveCar(dt, v);
     updateSuspension(dt, v);
-    updateCamera(dt);
     return gas;
   }
   function followRoad(dt) {
@@ -90,10 +89,11 @@ function createDriving({ taxi, session, trip, bonus, weather, camera }, audio, r
     let err = taxi.yaw - laneYaw;
     err -= Math.round(err / PI) * PI;
 
-    if (abs(err) > 0.23) return;
+    if (abs(err) > 0.15 || session.down.KeyA || session.down.KeyD) return;
     const curve = vert ? roadAngle(taxi.z + cos(taxi.yaw) * taxi.speed * dt, taxi.branch) - laneYaw : 0;
     const assist = taxi.viaduct !== null ? 1 : lerp(0.96, 0.65, clamp((v - 11) / 26));
-    const correction = curve * assist - err * (1 - exp(-dt * (v < 18 ? 4.15 : 2.45)));
+    const alignment = taxi.viaduct !== null ? 3.6 : 1.65 * (1 - smooth(abs(err) / 0.15));
+    const correction = curve * assist - err * (1 - exp(-dt * alignment));
     taxi.yaw += correction;
     taxi.heading += correction;
   }
@@ -131,7 +131,8 @@ function createDriving({ taxi, session, trip, bonus, weather, camera }, audio, r
         let aim = roadAngle(nz, taxi.branch);
         aim += Math.round((taxi.yaw - aim) / PI) * PI;
         if (abs(taxi.yaw - aim) > 0.29) {
-          dent(v * 0.38);
+          const normal = side * Math.sign(cos(aim) || 1);
+          dent(abs(taxi.speed * sin(taxi.heading - aim)), -normal * cos(aim), normal * sin(aim));
           taxi.speed *= exp(-dt * 2.6);
         }
         taxi.heading = aim;
@@ -152,7 +153,7 @@ function createDriving({ taxi, session, trip, bonus, weather, camera }, audio, r
         playFX('door', 0.113, 0.69, 0, 0.19);
       }
       taxi.curbLevel = rise;
-      taxi.elevation = (0.151 + 0.108 * weather.ice) * rise;
+      taxi.elevation = (0.151 + 0.108 * weather.icyRoad) * rise;
       taxi.speed *= exp(-rise * 0.123 * dt);
       for (let tile of near) {
         if (abs(tile.Z - nz) > 79 || abs(tile.X + warp(nz) - nx) > 91) continue;
@@ -163,7 +164,7 @@ function createDriving({ taxi, session, trip, bonus, weather, camera }, audio, r
           nx += push * i;
           nz += push * j;
           const closing = resolveContact(taxi, i, j);
-          if (closing > 2.5) dent(closing);
+          if (closing > 2.5) dent(closing, i, j);
         }
       }
     }
@@ -182,28 +183,12 @@ function createDriving({ taxi, session, trip, bonus, weather, camera }, audio, r
       (sin(taxi.z * 1.73 + taxi.x * 0.63) * 0.006 + sin(taxi.z * 0.43 + taxi.x) * 0.009) * clamp(v / 19) +
       0.011 * sin(session.time * 30) * taxi.boost;
   }
-  function updateCamera(dt) {
-    const targetYaw = lerp(taxi.yaw, taxi.heading, taxi.sliding * 0.52);
-    camera.camYaw = lerp(camera.camYaw, targetYaw, 1 - exp(-(taxi.sliding > 0.35 ? 4.4 : 6.72) * dt));
-
-    if (!camera.drag) {
-      camera.view = lerp(
-        camera.view,
-        ((session.down.KeyE || 0) - (session.down.KeyQ || 0)) * 1.51,
-        1 - exp(-dt * 6.1),
-      );
-      camera.tilt *= exp(-dt * 5);
-    }
-    camera.high = lerp(camera.high, camera.mode, 1 - exp(-dt * 3.7));
-  }
   function update(dt) {
     remainder += dt;
     const steps = Math.floor(remainder / step);
     if (!steps) return;
     remainder -= steps * step;
-    let gas;
-    for (let i = 0; i < steps; i++) gas = drive(step);
-    sound(steps * step, gas, taxi.sliding, taxi.boost);
+    for (let i = 0; i < steps; i++) taxi.throttle = drive(step);
   }
 
   return { update, resetDrive };

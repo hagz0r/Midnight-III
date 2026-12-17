@@ -4,8 +4,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>MIDNIGHT III · Ночная смена</title>
   <link rel="stylesheet" href="styles/game.css" />
+  <link rel="stylesheet" href="styles/director.css" />
   <body>
     <canvas id="world"></canvas>
+    <canvas id="animation" hidden aria-hidden="true"></canvas>
     <div id="shade"></div>
     <div id="hud" class="intro">
       <div id="splash">
@@ -103,6 +105,7 @@
         <div id="destination"></div>
         <p id="result"></p>
         <button id="showAtlas">Карта города · Tab</button>
+        <button id="openDirector">Камера и эффекты · Арт-директор</button>
         <div class="sub">Переехать в район</div>
         <div id="jump">
           <button data-region="0">1 · Голливуд</button>
@@ -337,6 +340,71 @@
         <button id="reset">В начало района · U</button>
       </div>
     </div>
+    <dialog id="director" aria-labelledby="directorTitle">
+      <div class="directorBar">
+        <h2 id="directorTitle">Арт-директор</h2>
+        <button id="closeDirector">В меню · Esc</button>
+      </div>
+      <div id="directorBody">
+        <label>Профиль района <select id="artRegion"></select></label>
+        <small id="previewLocation"></small>
+        <details open>
+          <summary>Предпросмотр</summary>
+          <label>Камера <select id="artView"></select></label>
+          <label class="tuning">Скорость
+            <input id="artSpeed" type="range" min="0" max="100" />
+            <output id="artVelocity" for="artSpeed"></output>
+          </label>
+          <div class="directorBar">
+            <label>Нитро <input type="checkbox" id="artBoost" /></label>
+            <label>Поворот <input type="checkbox" id="artTurn" /></label>
+            <label>Звук <input type="checkbox" id="artSound" /></label>
+          </div>
+          <div class="directorBar">
+            Удар
+            <button data-impact="1">Слева</button>
+            <button data-impact="0">В лоб</button>
+            <button data-impact="-1">Справа</button>
+          </div>
+          <div class="directorBar" id="artCues" hidden>
+            <button data-cue="drift">Дрифт</button>
+            <button data-cue="fare">Оплата</button>
+            <button data-cue="victory">Победа</button>
+          </div>
+        </details>
+        <details open>
+          <summary>Качество и доступность</summary>
+          <label>Графика
+            <select id="artQuality">
+              <option value="auto">Авто</option>
+              <option value="low">Низкое</option>
+              <option value="medium">Среднее</option>
+              <option value="high">Высокое</option>
+            </select>
+          </label>
+          <label>Меньше движения <input data-option="reducedMotion" type="checkbox" /></label>
+          <label>Кровь на объективе <input data-option="blood" type="checkbox" /></label>
+          <label>Моргание при ударе <input data-option="blink" type="checkbox" /></label>
+          <label>Размытие по краям <input data-option="blur" type="checkbox" /></label>
+          <label>Сильная тряска <input data-option="strongShake" type="checkbox" /></label>
+        </details>
+        <details open>
+          <summary>Камера и скорость</summary>
+          <div id="artCamera"></div>
+        </details>
+        <details open>
+          <summary>Погода, оптика и звук</summary>
+          <div id="artCity"></div>
+        </details>
+        <button id="artReset">Сбросить профиль района</button>
+      </div>
+      <div class="directorBar">
+        <button id="artImport">Загрузить JSON</button>
+        <input id="artFile" type="file" accept=".json,application/json" hidden />
+        <button id="artExport">Сохранить JSON</button>
+      </div>
+      <small role="status" id="artStatus"></small>
+    </dialog>
     <pre id="err" hidden></pre>
     <div id="chart" hidden>
       <section>
@@ -394,6 +462,7 @@
 
     <script src="assets/textures/signs.js"></script>
     <script src="src/core/math.js"></script>
+    <script src="src/world/profiles.js"></script>
     <script src="src/physics/vehicle.js"></script>
     <script src="src/physics/drift.js"></script>
     <script src="src/core/state.js"></script>
@@ -402,6 +471,9 @@
     <script src="src/world/districts.js"></script>
     <script src="src/world/climate.js"></script>
     <script src="src/render/materials.js"></script>
+    <script src="src/render/camera.js"></script>
+    <script src="src/render/lens.js"></script>
+    <script src="src/render/optics.js"></script>
     <script src="src/render/programs.js"></script>
     <script src="src/render/textures.js"></script>
     <script src="src/render/geometry.js"></script>
@@ -410,6 +482,7 @@
     <script src="src/world/city.js"></script>
     <script src="src/render/actors.js"></script>
     <script src="src/render/particles.js"></script>
+    <script src="src/render/anime.js"></script>
     <script src="src/render/renderer.js"></script>
     <script src="src/ui/mirror.js"></script>
     <script src="src/ui/hud.js"></script>
@@ -420,9 +493,11 @@
     <script src="src/game/traffic.js"></script>
     <script src="src/game/rewards.js"></script>
     <script src="src/audio/samples.js"></script>
+    <script src="src/audio/ambience.js"></script>
     <script src="src/audio/audio.js"></script>
     <script src="src/game/session.js"></script>
     <script src="src/ui/controls.js"></script>
+    <script src="src/ui/director.js"></script>
     <script src="src/game/driving.js"></script>
     <script src="src/main.js"></script>
   </body>

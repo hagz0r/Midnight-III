@@ -40,9 +40,13 @@ function createRewards({ bonus, taxi, session }, audio) {
     bonus.lastPass = session.time;
     chargeBy(0.102 + 0.037 * chain, chain > 1 ? 'СЕРИЯ ×' + chain : 'ОБГОН');
   }
-  function dent(f) {
+  function dent(f, nx, nz) {
+    if (f < 1.3) return;
     cancelDrift();
     if (session.time - bonus.bump < 0.55) return;
+    const side = nx * Math.cos(taxi.yaw) - nz * Math.sin(taxi.yaw);
+    const frontal = -nx * Math.sin(taxi.yaw) - nz * Math.cos(taxi.yaw);
+    session.events.push({ type: 'impact', impulse: f, side, frontal });
     chain = corner = 0;
     chainAt = -30;
     bonus.bump = session.time;
@@ -51,7 +55,7 @@ function createRewards({ bonus, taxi, session }, audio) {
     bonus.streak *= 0.25;
     taxi.pitchV += min(1.1, f * 0.046);
     let force = clamp((f - 1.5) / 23),
-      pan = clamp(taxi.steer * 0.49 + rnd() * 0.3 - 0.15, -1, 1);
+      pan = clamp(-side * 0.72, -1, 1);
     playFX(
       'door',
       0.21 + 0.58 * force,
@@ -81,6 +85,7 @@ function createRewards({ bonus, taxi, session }, audio) {
     const banked = drift.update(dt, taxi, session.time - bonus.bump > 0.55);
     bonus.driftText = drift.label;
     if (banked > 0) {
+      session.events.push({ type: 'drift', points: banked });
       bonus.driftPoints += banked;
       chargeBy(min(0.36, banked / 2000), 'ДРИФТ ' + banked);
       bonus.noteEnd = session.time + 1.6;

@@ -1,7 +1,7 @@
 'use strict';
 
 function createActorRenderer(
-  { session, taxi, weather, trafficState, trip },
+  { session, taxi, weather, trafficState, trip, camera },
   gl,
   programs,
   models,
@@ -142,7 +142,7 @@ function createActorRenderer(
       );
     if (rear) return;
     pose(
-      carmesh,
+      camera.mode === 3 && !camera.shooting ? models.cockpit : carmesh,
       taxi.x,
       taxi.z,
       taxi.yaw,

@@ -22,8 +22,10 @@ function startGame(canvas) {
   }
 
   const state = createGameState();
+  loadArtSettings(state.art);
   const { taxi, session, camera } = state;
   const { climate } = createClimate(state);
+  const rig = createCameraRig(state);
   const audio = createAudio(state);
   const fares = createFares(state, audio);
   const rewards = createRewards(state, audio);
@@ -38,7 +40,9 @@ function startGame(canvas) {
   const city = createCity(district);
   const { drawActors } = createActorRenderer(state, gl, programs, models, geometry, city);
   const particles = createParticles(state, gl, programs, city, audio);
-  const renderer = createRenderer(state, canvas, gl, programs, city, drawActors, particles);
+  const surface = createLensSurface(state, gl, programs.surface);
+  const anime = createAnimeSprites($('animation'), state);
+  const renderer = createRenderer(state, canvas, gl, programs, city, drawActors, particles, surface);
   const driving = createDriving(state, audio, rewards, city);
 
   const lifecycle = createLifecycle(state, audio, fares, rewards, climate, particles, driving);
@@ -47,19 +51,39 @@ function startGame(canvas) {
   const { dashboard } = createDashboard(state, fares, races, mirrorImage);
   const { chart } = createAtlas(state, fares, races, lifecycle.togglePause);
   bindControls(state, canvas, lifecycle, audio, fares, races, photoMode, chart, climate);
+  bindDirector(state, audio, () => {
+    climate(0, true);
+    rig.update(0);
+    surface.clear();
+    particles.resetParticles();
+    anime.reset();
+    renderer.render(0);
+  });
 
-  function update(dt) {
+  function simulate(dt) {
     session.time += dt;
     if (session.running) {
       driving.update(dt);
       races.sprint(dt);
       fares.jobs(dt);
     }
-    climate();
-    if (session.running) audio.regional();
     city.update(taxi.x, taxi.z);
     traffic(dt);
     if (session.running) rewards.momentum(dt);
+  }
+
+  function draw(dt) {
+    if (!state.art.preview) simulate(dt);
+    climate(dt);
+    rig.update(dt);
+    if (state.art.preview) audio.preview(dt);
+    else if (session.running) {
+      audio.regional();
+      audio.sound(dt, taxi.throttle, taxi.sliding, taxi.boost);
+    }
+    renderer.render(dt);
+    anime.update(dt);
+    session.events.length = 0;
   }
 
   let previous = performance.now();
@@ -69,21 +93,23 @@ function startGame(canvas) {
   function frame(now) {
     const interval = (now - previous) / 1000;
     previous = now;
+    const dt = GameMath.clamp(interval, 0, 0.066);
     if (!document.hidden && camera.shooting) {
+      anime.update(0);
       renderer.render(0);
       photoMode.processShot();
+    } else if (!document.hidden && state.art.preview) {
+      draw(dt);
     } else if (!document.hidden && !session.paused) {
-      const dt = GameMath.clamp(interval, 0, 0.066);
-      update(dt);
-      renderer.render(dt);
+      draw(dt);
       if (!session.hidden) dashboard();
 
-      if (interval > 0 && interval < 0.16) {
+      if (interval > 0 && interval < 0.4) {
         elapsed += interval;
         frames++;
       }
-      if (elapsed > 3) {
-        if (frames / elapsed < 32 && renderer.scale > 0.76) renderer.reduceResolution();
+      if (elapsed > 2) {
+        renderer.adaptResolution(frames / elapsed);
         frames = elapsed = 0;
       }
     }

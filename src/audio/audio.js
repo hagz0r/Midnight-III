@@ -1,6 +1,7 @@
 'use strict';
 
-function createAudio({ trip, session, taxi, bonus, trafficState, weather }) {
+function createAudio(state) {
+  const { trip, session, taxi, bonus, trafficState, weather, camera, art } = state;
   const { min, max, abs, exp, floor } = Math;
   const { clamp, lerp, smooth, mod, rnd } = GameMath;
   const { names } = Districts;
@@ -8,6 +9,8 @@ function createAudio({ trip, session, taxi, bonus, trafficState, weather }) {
   let ac,
     mix,
     fxBus,
+    ambience,
+    ambientBus,
     muted = false,
     playing = true,
     motorLoad = 0,
@@ -84,17 +87,19 @@ function createAudio({ trip, session, taxi, bonus, trafficState, weather }) {
       limit.connect(ac.destination);
       mix = gain(muted ? 0 : 0.82, limit);
       fxBus = gain(0.76, mix);
+      ambientBus = gain(0, mix);
+      ambience = createAmbience(ac, state, ambientBus, gain, bed, playFX);
       ac.resume();
       if (ac.decodeAudioData) loadFX();
     }
     audioLevels();
     openRadio();
   }
-  function playFX(k, level = 1, rate = 1, delay = 0, seconds = 0.47, pan = 0, hz = 14000) {
-    if (!ac || muted || session.paused || !bank[k]) return;
+  function playFX(k, level = 1, rate = 1, delay = 0, seconds = 0.47, pan = 0, hz = 14000, output = fxBus) {
+    if (!ac || muted || (session.paused && output !== ambientBus) || !bank[k]) return;
     let { data, offset, amp } = bank[k],
       src = ac.createBufferSource(),
-      out = gain(0.00001, fxBus),
+      out = gain(0.00001, output),
       at = ac.currentTime + delay;
     src.buffer = data;
     src.playbackRate.value = rate;
@@ -123,7 +128,7 @@ function createAudio({ trip, session, taxi, bonus, trafficState, weather }) {
       pos?.disconnect();
     };
   }
-  function bed(k, level, pitch, hz, a = 0, b = 1, id = k, mode = 'lowpass') {
+  function bed(k, level, pitch, hz, a = 0, b = 1, id = k, mode = 'lowpass', output = fxBus) {
     if (!bank[k]) return;
     let { data, amp } = bank[k],
       l = loops[id],
@@ -131,7 +136,7 @@ function createAudio({ trip, session, taxi, bonus, trafficState, weather }) {
     if (!l) {
       let source = ac.createBufferSource(),
         cut = ac.createBiquadFilter(),
-        bus = gain(0, fxBus);
+        bus = gain(0, output);
       source.buffer = data;
       source.loop = true;
       source.loopStart = a * data.duration;
@@ -157,9 +162,10 @@ function createAudio({ trip, session, taxi, bonus, trafficState, weather }) {
       r = clamp((taxi.engineRPM - 840) / 6100),
       texture = +$('roadSound').value / 100;
     motorLoad = lerp(motorLoad, gas * (taxi.shiftDelay ? 0.28 : 1), 1 - exp(-dt * 15));
-    let quiet = cabinMute();
+    let quiet = cabinMute() * impactGain();
+    ambience(dt, texture * ($('sfx').value / 100) * quiet);
     fxBus.gain.setTargetAtTime(
-      ($('sfx').value / 100) * (1 - 0.21 * bonus.flowFX) * quiet,
+      ($('sfx').value / 100) * (1 - 0.21 * bonus.flowFX) * quiet * (1 - weather.ice * 0.21),
       ac.currentTime,
       0.079,
     );
@@ -218,14 +224,22 @@ function createAudio({ trip, session, taxi, bonus, trafficState, weather }) {
       0.17,
       0.71,
     );
-    bed(
-      'rain',
-      texture * (weather.rain * 0.119 + 0.002 * s + 0.016 * weather.ice),
-      0.95 + s * 0.002,
-      1070 + s * 27,
-      0.05,
-      0.96,
-    );
+  }
+  function impactGain() {
+    return 1 - 0.69 * smooth((camera.impact - 0.26) / 0.74);
+  }
+  function audition(enabled) {
+    if (!ac) return;
+    fxBus.gain.cancelScheduledValues(ac.currentTime);
+    fxBus.gain.setValueAtTime(0, ac.currentTime);
+    ambientBus.gain.setTargetAtTime(0, ac.currentTime, 0.027);
+    if (enabled) ac.resume();
+    else ac.suspend();
+  }
+  function preview(dt) {
+    if (ac && art.preview.sound) {
+      ambience(dt, ($('roadSound').value / 100) * ($('sfx').value / 100) * impactGain());
+    }
   }
   function audioLevels() {
     $('wave').setAttribute('d', muted ? 'M16 9l6 6m0-6-6 6' : 'M16 8q4 4 0 8m3-11q7 7 0 14');
@@ -266,7 +280,7 @@ function createAudio({ trip, session, taxi, bonus, trafficState, weather }) {
     library.push({ title });
   function musicLevel() {
     let v = playing && !muted ? +$('music').value * 0.0074 : 0;
-    deck.volume = clamp(v * (speechUntil > session.time ? 0.34 : 1) * cabinVolume());
+    deck.volume = clamp(v * (speechUntil > session.time ? 0.34 : 1) * cabinVolume() * impactGain());
   }
   function playSong() {
     if (!playing || session.paused) return;
@@ -405,5 +419,7 @@ function createAudio({ trip, session, taxi, bonus, trafficState, weather }) {
     nextDJ,
     regional,
     setPaused,
+    audition,
+    preview,
   };
 }

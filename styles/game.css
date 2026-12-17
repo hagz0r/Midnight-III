@@ -23,6 +23,7 @@ canvas {
   display: block;
 }
 #world,
+#animation,
 #shade,
 #hud,
 #menu {
@@ -33,6 +34,9 @@ canvas {
 }
 #world {
   cursor: grab;
+}
+#animation {
+  pointer-events: none;
 }
 #world:active {
   cursor: grabbing;
@@ -225,6 +229,7 @@ button svg {
   font-size: 17px;
 }
 #unit {
+  white-space: nowrap;
   font-size: 13px;
   letter-spacing: 0.06em;
   align-self: flex-end;
@@ -451,8 +456,8 @@ body {
 }
 #shade {
   background:
-    radial-gradient(ellipse at center, transparent 42%, #0a040360),
-    linear-gradient(#0c07065e, transparent 20%, transparent 69%, #030202ad);
+    radial-gradient(ellipse at center, transparent 58%, #0002),
+    linear-gradient(#0004, transparent 17%, transparent 74%, #0006);
 }
 #hud {
   --pad: clamp(18px, 2.7vw, 42px);

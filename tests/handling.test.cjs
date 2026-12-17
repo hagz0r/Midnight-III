@@ -54,6 +54,17 @@ test('steering scales down at speed and a normal corner earns no drift points', 
   assert.equal(drift.active, false);
 });
 
+test('a short steering input moves the nose promptly and releases without starting a drift', () => {
+  const car = createVehicle();
+  car.speed = 18;
+  drive(car, 0.15, { throttle: 1, turn: 1 }, wet);
+  assert.ok(car.steer > 0.8 && car.yaw > 0.025);
+  drive(car, 0.85, { throttle: 1, turn: 1 }, wet);
+  assert.ok(car.yaw > 0.9 && car.yaw < 1.4);
+  drive(car, 0.45, { throttle: 1 }, wet);
+  assert.ok(Math.abs(car.yawRate) < 0.08 && car.drift === 0);
+});
+
 test('a short handbrake tap starts a sustained slide, then a linked turn banks exactly once', () => {
   const car = createVehicle();
   const drift = createDriftScore();

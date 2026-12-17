@@ -19,6 +19,8 @@ function createLifecycle(
     taxi.x = warp(taxi.z) + 5.22;
     taxi.yaw = slope(taxi.z);
     camera.camYaw = taxi.yaw;
+    camera.cut = true;
+    session.events.length = 0;
     VehiclePhysics.resetMotion(taxi);
     camera.view = camera.tilt = 0;
     taxi.nitro = 1;

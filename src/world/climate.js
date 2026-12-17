@@ -1,40 +1,78 @@
 'use strict';
 
-function createClimate({ taxi, weather }) {
-  const { warp, span } = Roads;
-  const { clamp, mod } = GameMath;
-  const { abs } = Math;
-  const { haze } = Districts;
-  function climate() {
-    let a = (taxi.x - warp(taxi.z)) / span,
-      b = taxi.z / span,
-      i = Math.round(a),
-      j = Math.round(b),
-      w = Array(8).fill(0);
-    function blend(a) {
-      let v = clamp((abs(a) - 0.465) / 0.07);
-      return v * v * (3 - 2 * v);
+function createClimate({ taxi, weather, art, session, bonus }) {
+  const { warp, span, districtNo } = Roads;
+  const { smooth, lerp } = GameMath;
+  const { sin, cos } = Math;
+  const keys = Object.keys(ArtProfiles.labels);
+  const weights = weather.weights;
+  let previous = weights.slice();
+  let elapsed = 0;
+  let destination = -1;
+  let nextFlock = 5;
+
+  function climate(dt = 0, immediate = false) {
+    const column = Math.round((taxi.x - warp(taxi.z)) / span);
+    const row = Math.round(taxi.z / span);
+    weather.region = districtNo(column, row);
+    const target = art.preview?.region ?? weather.region;
+    if (target !== destination) {
+      previous = weights.slice();
+      elapsed = destination < 0 ? 1.5 : 0;
+      destination = target;
     }
-    let u = blend(a - i),
-      v = blend(b - j);
-    for (let r of [0, 1])
-      for (let t of [0, 1])
-        w[mod((i + r * Math.sign(a - i)) * 2 + j + t * Math.sign(b - j), 8)] +=
-          (r ? u : 1 - u) * (t ? v : 1 - v);
-    weather.region = mod(i * 2 + j, 8);
-    weather.fog = haze[0].map((_, k) => haze.reduce((val, c, l) => val + w[l] * c[k], 0));
-    weather.anime = w[6];
-    weather.oldTown = w[1];
-    weather.hk = w[2];
-    weather.vegas = w[3];
-    weather.ice = w[4];
-    weather.mono = w[5];
-    weather.summer = w[7];
-    weather.day = weather.summer + w[1] + w[5] * 0.86 + weather.ice * 0.62;
-    weather.rain = w[0] + weather.hk * 0.75 + weather.mono * 0.94;
-    let edge = clamp((Math.max(abs(i - a), abs(j - b)) - 0.096) * 3.8);
-    weather.day -= weather.ice * 0.31 * edge;
-    weather.fog = weather.fog.map((c) => c * (1 - weather.ice * edge * 0.61));
+    elapsed = immediate ? 1.5 : Math.min(1.5, elapsed + dt);
+    const blend = smooth(elapsed / 1.5);
+    for (let i = 0; i < weights.length; i++) weights[i] = lerp(previous[i], Number(i === target), blend);
+
+    const profile = weather.profile;
+    for (const key of keys) {
+      const owner = ArtProfiles.exclusive[key];
+      if (owner !== undefined) profile[key] = weights[owner] * art.profiles[owner][key];
+      else profile[key] = weights.reduce((sum, w, i) => sum + w * art.profiles[i][key], 0);
+    }
+    weather.fog = Districts.haze[0].map((_, k) =>
+      weights.reduce((sum, w, i) => sum + w * Districts.haze[i][k], 0),
+    );
+    const [hollywood, bruges, hk, vegas, ice, mono, anime, summer] = weights;
+    Object.assign(weather, { hollywood, oldTown: bruges, hk, vegas, ice, mono, anime, summer });
+    weather.day = summer + bruges + mono * 0.87 + ice * 0.62;
+    weather.clock += dt;
+    const t = weather.clock;
+    const gust = smooth((sin(t * 0.57) + 0.5 * sin(t * 1.17) + 0.22 * sin(t * 2.71) + 0.02) / 1.38);
+    weather.gust = gust;
+    const strength =
+      profile.windIntensity * (0.65 + 1.1 * gust + mono * (2.1 + 6.4 * gust) + ice * (1 + 4.8 * gust));
+    const angle = 0.32 + sin(t * 0.21) * 0.36;
+    weather.wind[0] = strength * cos(angle);
+    weather.wind[1] = strength * sin(angle);
+    weather.travel[0] += weather.wind[0] * dt;
+    weather.travel[1] += weather.wind[1] * dt;
+    weather.rain = profile.rainDensity * (0.83 + 0.14 * sin(t * 0.29) + 0.08 * sin(t * 0.74));
+    weather.snow = profile.snowDensity * (0.59 + 0.8 * gust);
+    if (bruges < 0.4) {
+      weather.flock = null;
+      nextFlock = 5;
+    } else if ((nextFlock -= dt) <= 0) {
+      weather.flock = {
+        time: t,
+        x: taxi.x + sin(taxi.yaw) * 24 - cos(taxi.yaw) * 6,
+        z: taxi.z + cos(taxi.yaw) * 24 + sin(taxi.yaw) * 6,
+        angle: taxi.yaw,
+      };
+      nextFlock = 15 + Math.random() * 18;
+      session.events.push({ type: 'birds' });
+    }
+    bonus.glare *= Math.exp(-dt * 2.4);
+    if (
+      vegas > 0.5 &&
+      session.events.some((e) => e.type === 'victory' || (e.type === 'fare' && e.amount > 32))
+    ) {
+      bonus.glare = 0.75;
+    }
+    // The preview and artistic controls must never change braking distances.
+    weather.wetRoad = [1, 0, 0.75, 0, 0, 0, 0, 0][weather.region];
+    weather.icyRoad = Number(weather.region === 4);
   }
   return { climate };
 }
