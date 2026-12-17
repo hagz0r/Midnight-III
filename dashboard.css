@@ -1,0 +1,48 @@
+#hud:not(.intro) #boxMirror {
+  border-radius: 22% 22% 16% 16% / 56% 56% 34% 34%;
+  box-shadow: 0 0 0 5px #160e0a,0 -2px 0 5px #96623b,0 1px 0 6px #070402,0 10px 20px #0009;
+}
+#boxMirror:after {background:linear-gradient(172deg,#ffe5af16, transparent 36%),radial-gradient(ellipse,#0000 48%,#0e0604bc 96%);box-shadow:inset 0 0 14px #100805}
+@media(min-width:691px) {
+  #hud:not(.intro) #trip {position:static}
+  #hud:not(.intro) #map {position:absolute;left:2vw;bottom:3vh}
+  #hud:not(.intro) #radio, #hud:not(.intro) #state {
+    background:linear-gradient(#431f12,#150a07 16%,#090503 74%,#33170d);
+    box-shadow:inset 0 0 0 2px #120905,inset 0 0 0 3px #74422a,0 4px 14px #040201ab;
+    border:1px solid #c18448;border-radius:12px;color:#ffb14d;
+    font-family:monospace;text-shadow:0 0 6px #ff4a00;
+  }
+  #hud:not(.intro) #radio {
+    display:flex;position:absolute;left:50%;bottom:3vh;transform:translateX(-50%);
+    width:clamp(280px,28vw,440px);padding:12px;gap:2.8%;height:clamp(55px,6vw,86px)
+  }
+  #hud:not(.intro) #radio:before,#hud:not(.intro) #radio:after {
+    content:'';width:12%;aspect-ratio:1;border-radius:50%;border:2px solid #9e5a27;
+    background:conic-gradient(#29140a,#a56538,#210f07,#704329,#29140a);
+    box-shadow:0 0 0 3px #0c0603,0 0 9px #ff6b14
+  }
+  #hud:not(.intro) #radio span:last-child {min-width:0;flex:1}
+  #hud:not(.intro) #track {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:600 clamp(11px,.9vw,15px) monospace}
+  #hud:not(.intro) #radio small {color:#ffd794;font-size:clamp(9px,.8vw,13px)}
+  #hud:not(.intro) #eq {gap:2px;align-items:flex-end}
+  #eq i {background:repeating-linear-gradient(#ff8b24 0 3px,#41200c 3px 4px);transform-origin:bottom}
+  #eq i:nth-child(3n) {animation-delay:-.35s}
+  #eq i:nth-child(4n) {animation-delay:-.57s}
+  #hud:not(.intro) #place {left:2vw;top:3vh;align-items:flex-start;flex-direction:column;height:auto;gap:9px}
+  #place b,#place #time {font-size:clamp(10px,1vw,15px)}
+  #hud:not(.intro) #state {display:block;text-align:right;position:relative;padding:1.05em .7em .38em 1.7em;min-width:7em;font:bold italic clamp(18px,2.25vw,42px)/1 monospace}
+  #state:before {content:'TAXI  METER';position:absolute;top:.74em;left:0;width:100%;text-align:center;font:700 .39em Georgia;letter-spacing:.13em;color:#edb575}
+  #state:after {content:'';position:absolute;bottom:.57em;left:.6em;width:.67em;height:.67em;border:2px solid #995323;background:#661b08}
+  #state.busy:after {background:#ff9822;box-shadow:0 0 12px #f30,inset 0 0 6px #fa1100}
+  #hud:not(.intro) #dash {right:2vw;bottom:2vh;width:clamp(144px,17vw,285px);aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,#1a100afa,#070405ed 54%,#503622 56%,#090504 57%,transparent 66%);color:#ffd899}
+  #dial {width:100%;height:100%;position:absolute;inset:0}
+  #dash .row {position:absolute;top:58%;left:50%;transform:translateX(-50%);gap:4px;align-items:baseline}
+  #dash #speed {font-size:clamp(21px,2.35vw,40px)}
+  #gear,#unit {font-size:10px;border:none;padding:0}
+  #dash #nit {position:absolute;top:78%;width:auto;font:italic bold 11px Arial;color:#77dfee}
+  #nit #meter {display:none}
+  #dash #flowBar {position:absolute;bottom:98%;right:8%;width:84%}
+  #hud #job {max-width:17vw;bottom:7vh}
+  #address {font-size:clamp(11px,1vw,16px)}
+}
+@media(max-width:690px){#dial{display:none}}
