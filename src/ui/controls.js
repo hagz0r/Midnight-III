@@ -55,7 +55,7 @@ function bindControls(
     taxi.x = warp(taxi.z) + 2.83;
     taxi.yaw = taxi.heading = camera.camYaw = roadAngle(taxi.z, 0);
     climate();
-    session.hint('Мост Коулун    /    Держи W, затем выбери левую или правую ветку', 6);
+    session.hint('Мост Коулун    /    На развилке выбери левую или правую ветку', 6);
   };
   $('bridgeRace').onclick = () => {
     if (!session.trafficOn) {

@@ -1,7 +1,7 @@
 'use strict';
 
 function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, cityTiles) {
-  const { abs, exp, max, min, cos, PI, sin } = Math;
+  const { abs, exp, max, min, cos, sin } = Math;
   const { lerp, clamp, smooth } = GameMath;
   const { playFX } = audio;
   const { roadAngle, delta, warp, avenue, bridgeAxis, localZ, fork, arch, incline } = Roads;
@@ -68,36 +68,15 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
       dt,
     );
     if (taxi.gear > previousGear) playFX('door', 0.115, 1.72, 0, 0.127, 0, 970);
-    followRoad(dt);
-    moveCar(dt, v);
+    moveCar(dt);
     updateSuspension(dt, v);
     return gas;
   }
-  function followRoad(dt) {
-    const v = abs(taxi.speed);
-    if (
-      abs(taxi.steer) > 0.06 ||
-      session.down.Space ||
-      v < 1 ||
-      taxi.sliding > 0.1 ||
-      abs(taxi.yawRate) > 0.18
-    )
-      return;
-
-    let vert = abs(cos(taxi.yaw)) > 0.707;
-    let laneYaw = vert ? roadAngle(taxi.z, taxi.branch) : PI * 0.5;
-    let err = taxi.yaw - laneYaw;
-    err -= Math.round(err / PI) * PI;
-
-    if (abs(err) > 0.15 || session.down.KeyA || session.down.KeyD) return;
-    const curve = vert ? roadAngle(taxi.z + cos(taxi.yaw) * taxi.speed * dt, taxi.branch) - laneYaw : 0;
-    const assist = taxi.viaduct !== null ? 1 : lerp(0.96, 0.65, clamp((v - 11) / 26));
-    const alignment = taxi.viaduct !== null ? 3.6 : 1.65 * (1 - smooth(abs(err) / 0.15));
-    const correction = curve * assist - err * (1 - exp(-dt * alignment));
-    taxi.yaw += correction;
-    taxi.heading += correction;
+  function hitBarrier(nx, nz) {
+    const closing = resolveContact(taxi, nx, nz);
+    if (closing > 2.5) dent(closing, nx, nz);
   }
-  function moveCar(dt, v) {
+  function moveCar(dt) {
     let nx = taxi.x + sin(taxi.heading) * taxi.speed * dt,
       nz = taxi.z + cos(taxi.heading) * taxi.speed * dt;
     let dx = delta(nx - warp(nz)),
@@ -126,18 +105,10 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
       if (!f) taxi.branch = 0;
       let off = taxi.branch * f;
       if (abs(lateral - off) > 6.18) {
-        let side = Math.sign(lateral - off);
+        const side = Math.sign(lateral - off);
         nx = warp(nz) + taxi.viaduct + off + side * 6.18;
-        let aim = roadAngle(nz, taxi.branch);
-        aim += Math.round((taxi.yaw - aim) / PI) * PI;
-        if (abs(taxi.yaw - aim) > 0.29) {
-          const normal = side * Math.sign(cos(aim) || 1);
-          dent(abs(taxi.speed * sin(taxi.heading - aim)), -normal * cos(aim), normal * sin(aim));
-          taxi.speed *= exp(-dt * 2.6);
-        }
-        taxi.heading = aim;
-        taxi.yaw = lerp(taxi.yaw, aim, 1 - exp(-dt * 12));
-        taxi.yawRate *= 0.64;
+        const angle = roadAngle(nz, taxi.branch);
+        hitBarrier(-side * cos(angle), side * sin(angle));
       }
       taxi.elevation = arch(t);
       taxi.deckSlope = incline(nz);
@@ -163,8 +134,7 @@ function createDriving({ taxi, session, trip, bonus, weather }, audio, rewards, 
           const [push, i, j] = hit;
           nx += push * i;
           nz += push * j;
-          const closing = resolveContact(taxi, i, j);
-          if (closing > 2.5) dent(closing, i, j);
+          hitBarrier(i, j);
         }
       }
     }

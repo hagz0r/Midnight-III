@@ -8,11 +8,22 @@ const vm = require('node:vm');
 
 // Use the same classic scripts as PLAY3.html, without the DOM or WebGL.
 const context = vm.createContext({});
-for (const file of ['core/math', 'physics/vehicle', 'physics/collision', 'physics/drift']) {
+for (const file of [
+  'core/math',
+  'physics/vehicle',
+  'physics/collision',
+  'physics/drift',
+  'world/profiles',
+  'world/districts',
+  'world/roads',
+  'core/state',
+  'game/driving',
+]) {
   const filename = path.join(__dirname, '../src', file + '.js');
   vm.runInContext(fs.readFileSync(filename, 'utf8'), context, { filename });
 }
 const { createVehicle, step } = vm.runInContext('VehiclePhysics', context);
+const roads = vm.runInContext('Roads', context);
 const { createDriftScore, resolveContact } = context;
 const dry = { rain: 0, ice: 0, grade: 0, curb: 0 };
 const wet = { ...dry, rain: 1 };
@@ -63,6 +74,37 @@ test('a short steering input moves the nose promptly and releases without starti
   assert.ok(car.yaw > 0.9 && car.yaw < 1.4);
   drive(car, 0.45, { throttle: 1 }, wet);
   assert.ok(Math.abs(car.yawRate) < 0.08 && car.drift === 0);
+});
+
+function driveStraight(z, yaw, offset, viaduct, dt) {
+  const state = context.createGameState();
+  const { taxi } = state;
+  Object.assign(taxi, { x: roads.warp(z) + offset, z, yaw, heading: yaw, speed: 15, viaduct });
+  state.session.down.KeyW = 1;
+  const driving = context.createDriving(state, { playFX() {} }, { dent() {} }, { near: [] });
+  driving.update(dt);
+  return taxi;
+}
+
+test('throttle alone keeps the chosen course across streets, bends and the viaduct', () => {
+  for (const [z, viaduct] of [[0, null], [37, null], [2 * roads.span + 165, 0]]) {
+    const yaw = (z === 0 ? Math.PI / 2 : roads.roadAngle(z, 0)) + 0.07;
+    const taxi = driveStraight(z, yaw, 0, viaduct, 0.35);
+    assert.ok(taxi.speed > 15);
+    assert.equal(taxi.yaw, yaw);
+    assert.equal(taxi.heading, yaw);
+  }
+});
+
+test('a bridge rail deflects velocity without steering the body along the road', () => {
+  const z = 2 * roads.span + 165;
+  for (const side of [-1, 1]) {
+    const yaw = roads.roadAngle(z, 0) + side * 0.4;
+    const taxi = driveStraight(z, yaw, side * 6.18, 0, 1 / 120);
+    assert.ok(Math.abs(taxi.x - roads.warp(taxi.z)) <= 6.18 + 1e-9);
+    assert.equal(taxi.yaw, yaw);
+    assert.ok(side * (taxi.heading - roads.roadAngle(taxi.z, 0)) < 0);
+  }
 });
 
 test('a short handbrake tap starts a sustained slide, then a linked turn banks exactly once', () => {
