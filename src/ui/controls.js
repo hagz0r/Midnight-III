@@ -175,7 +175,7 @@ function bindControls(
       run();
       playFX('horn', 0.48, 1, 0, 0.37);
       playFX('horn', 0.108, 0.818, 0.011, 0.316, -0.09, 1600);
-      if (session.time - tap < 0.52 && trafficState.rival && !session.race) {
+      if (session.time - tap < 0.52 && (trafficState.rival || session.atGrid) && !session.race) {
         challenge();
         tap = -2;
       } else tap = session.time;

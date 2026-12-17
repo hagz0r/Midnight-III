@@ -12,6 +12,52 @@ function createDashboard(
   const { pathTo, canStop } = fares;
   const { names, hours } = Districts;
   const { isNight, racerPosition, raceLine } = races;
+  const dial = $('dial').getContext('2d');
+  let needle=0, amount=0;
+  function gauges() {
+    const g=dial;
+    needle+=(abs(taxi.speed)*3.6-needle)*.16;
+    amount+=((trip.riding || trip.leaving?trip.fare:trip.earned)-amount)*.23;
+    if (abs(amount-trip.fare)<.006 && trip.riding) amount=trip.fare;
+    $('state').textContent='$ '+amount.toFixed(2);
+    $('state').classList.toggle('busy',trip.riding);
+    g.clearRect(0,0,440,440);
+    g.save();g.translate(220,220);
+    const start=.76*Math.PI, sweep=1.48*Math.PI;
+    function arc(r,from,to,color,width) {
+      g.beginPath();g.arc(0,0,r,start+sweep*from,start+sweep*to);
+      g.lineWidth=width;g.strokeStyle=color;g.stroke();
+    }
+    arc(191,0,1,'#432d21',21);
+    if (taxi.nitro>0) arc(191,0,taxi.nitro,'#52cadd',19);
+    arc(170,0,1,'#eda96b',2);arc(164,.8,1,'#e44029',10);
+    g.textAlign='center';g.textBaseline='middle';g.font='italic bold 22px Arial';
+    g.fillStyle='#ffdda4';
+    for(let i=0;i<=50;i++){
+      const theta=start+sweep*i/50;
+      const x=Math.cos(theta),y=Math.sin(theta);
+      g.beginPath();g.moveTo(x*166,y*166);
+      const r=i%5?156:143;
+      g.lineTo(x*r,y*r);g.lineWidth=i%5?2:5;g.strokeStyle='#ffe2ac';g.stroke();
+      if (!(i%5)) g.fillText(i*6,x*123,y*123);
+    }
+    g.rotate(start+sweep*clamp(needle/300));
+    g.fillStyle='#ff8136';g.shadowColor='#ff391a';g.shadowBlur=12;
+    g.beginPath();g.moveTo(159,0);g.lineTo(-20,-6);g.lineTo(-20,6);g.fill();
+    g.beginPath();g.arc(0,0,11,0,TAU);g.fill();g.restore();
+  }
+  function grids(){
+    const points=[];
+    if (session.trafficOn && !session.race && !trip.riding && !trip.boarding &&
+        !trip.leaving && isNight() && taxi.viaduct===null) {
+      const i=Math.round((taxi.x-warp(taxi.z))/128), j=Math.round(taxi.z/128);
+      for(let a=i-1;a<=i+1;a++) for(let b=j-1;b<=j+1;b++) {
+        if ((a+b)%2===0) points.push([a*128+warp(b*128),b*128]);
+      }
+    }
+    session.atGrid=points.some(([x,z])=>hypot(x-taxi.x,z-taxi.z)<24);
+    return points;
+  }
   function instruments() {
     let a = session.race,
       local = localZ(taxi.z);
@@ -26,9 +72,9 @@ function createDashboard(
         : taxi.viaduct !== null && local > 124 && local < 204
           ? '↖   ВЫБЕРИ ВЕТКУ   ↗'
           : '';
-    let invite = !session.race && !!trafficState.rival;
+    let invite = !session.race && (trafficState.rival || session.atGrid);
     if (a?.duel && local > 98 && local < 204) note = 'Выбери любую ветку  ·  Встретимся у съезда';
-    if (invite) note = 'Рядом соперник   ·   R  R   —   вызвать на заезд';
+    if (invite) note = 'Ночной заезд   ·   R  R   —   вызвать на заезд';
     $('prompt').style.top = invite ? 'auto' : '16vh';
     $('prompt').style.bottom = invite ? '16vh' : 'auto';
     $('prompt').hidden = !note;
@@ -48,6 +94,7 @@ function createDashboard(
   const map = $('map').getContext('2d');
   function dashboard() {
     if (!session.running) return;
+    const starts = grids();
     instruments();
     let g = map,
       route = pathTo(),
@@ -64,14 +111,7 @@ function createDashboard(
     $('charge').style.transform = 'scaleX(' + taxi.nitro + ')';
     $('district').textContent = names[weather.region];
     $('time').textContent = hours[weather.region] + '  /  $' + trip.earned.toFixed(2);
-    $('state').textContent =
-      trip.riding && trip.guest === 5 && session.time - trip.seatAt < 8
-        ? 'ПАССАЖИРОВ  2'
-        : trip.riding
-          ? '$' + trip.fare.toFixed(2)
-          : trip.onDuty
-            ? 'TAXI'
-            : 'ВНЕ ЛИНИИ';
+    gauges();
     $('state').style.opacity = trip.onDuty ? 1 : 0.68;
     $('notice').textContent = trip.onDuty
       ? trip.riding
@@ -122,7 +162,7 @@ function createDashboard(
     g.stroke();
     g.clip();
     g.rotate(-taxi.yaw);
-    let sc = session.race ? 0.97 : lerp(2.42, 1.06, clamp(d / 290));
+    let sc = session.race ? 0.97 : !trip.riding ? 1.02 : lerp(2.42, 1.06, clamp(d / 290));
     g.scale(sc, -sc);
     g.translate(-taxi.x, -taxi.z);
     g.lineJoin = 'round';
@@ -186,6 +226,23 @@ function createDashboard(
           g.fill();
         }
     }
+    function marker([x,z],flag) {
+      g.save();g.translate(x,z);g.scale(1/sc,-1/sc);g.rotate(taxi.yaw);
+      g.fillStyle=flag?'#84ebfa':'#ffc35d';
+      g.beginPath();g.arc(0,0,flag?15:12,0,TAU);g.fill();
+      g.lineWidth=2;g.strokeStyle='#241a17';g.stroke();
+      g.fillStyle='#1e1614';
+      if(flag) {
+        for(let i=0;i<9;i+=2) g.fillRect((i%3)*6-9,Math.floor(i/3)*6-9,6,6);
+      } else {
+        g.beginPath();g.arc(0,-4,3.5,0,TAU);g.fill();
+        g.beginPath();g.arc(0,6,6,Math.PI,TAU);g.fill();
+      }
+      g.restore();
+    }
+    starts.forEach(pos=>marker(pos,true));
+    if (trip.onDuty && !session.race && !trip.riding)
+      for(const p of trip.waiting || []) if(p.pos!==trip.target) marker(p.pos,false);
     if (route.length) {
       g.beginPath();
       for (let j = 0; j < route.length; j++) {
