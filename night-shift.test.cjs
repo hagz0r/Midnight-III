@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
-test('one full shift, 25 different fares and 28 cast members', () => {
+test('one full shift, 10 V5 solo stories without repeats', () => {
   const ctx = vm.createContext({});
   for (const file of ['core/math','world/roads','world/districts','game/taxi']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname,'src',file+'.js'),'utf8'),ctx);
@@ -15,7 +15,7 @@ test('one full shift, 25 different fares and 28 cast members', () => {
   const tick=(n)=>{for(let i=0;i<n;i++){session.time+=.05;fares.jobs(.05)}};
   fares.resetJob();
   const ids=new Set(), cast=new Set();
-  for(let j=0;j<25;j++) {
+  for(let j=0;j<10;j++) {
     tick(14);
     assert.ok(trip.target);
     const picked=trip.waiting[0].id;
@@ -27,6 +27,8 @@ test('one full shift, 25 different fares and 28 cast members', () => {
     tick(40);
     assert.ok(trip.riding);
     assert.equal(trip.guest,picked);
+    assert.equal(fares.stories[picked].v5,true);
+    assert.equal(trip.cast.length,1);
     ids.add(trip.guest);
     trip.cast.forEach(id=>cast.add(id));
     tick(300);
@@ -34,6 +36,41 @@ test('one full shift, 25 different fares and 28 cast members', () => {
     tick(140);
     assert.equal(trip.rides,j+1);
   }
-  assert.equal(ids.size,25);
-  assert.equal(cast.size,28);
+  assert.equal(ids.size,10);
+  assert.equal(cast.size,10);
+});
+
+test('V5 mirror samples every story, respects silent beats and masks the driver',()=>{
+  const samples=[];
+  const canvas=()=>({style:{},getContext(){
+    return new Proxy({canvas:this,createLinearGradient:()=>({addColorStop(){}}),
+      drawImage(img,...args){
+        assert.ok(args.every(Number.isFinite));
+        if(img.src==='faces-v5.png'){
+          const [x,y,w,h]=args;
+          assert.ok(x>=0&&y>=0&&x+w<=1448&&y+h<=1086);
+          samples.push(w);
+        }
+      }},{get:(o,k)=>o[k]||(()=>{})});
+  }});
+  const ctx=vm.createContext({document:{createElement:canvas},$:canvas,Image:class{naturalWidth=1448}});
+  for(const file of ['core/math','world/roads','world/districts','game/taxi','ui/mirror'])
+    vm.runInContext(fs.readFileSync(path.join(__dirname,'src',file+'.js'),'utf8'),ctx);
+  const state={taxi:{x:0,z:0,steer:0},trip:{riding:true,seatAt:0},session:{running:true},
+    weather:{region:0},camera:{mirrorOn:true,impact:0}};
+  const {stories}=ctx.createFares(state,{});
+  const {mirrorImage}=ctx.createMirror(state,stories);
+  for(const [guest,s] of stories.entries()){
+    if(!s.v5)continue;
+    samples.length=0;
+    for(let n=0;n<400;n++){
+      state.session.time=n*.04;
+      state.weather.region=n%8;
+      const line=s.lines.length?1+Math.floor(n/80)%s.lines.length:0;
+      Object.assign(state.trip,{guest,line,spokeAt:Math.floor(n/80)*3.2,mouthUntil:Math.floor(n/80)*3.2+1.8});
+      mirrorImage();
+    }
+    assert.equal(samples.filter(w=>w>50).length,400);
+    assert.equal(samples.some(w=>w<50),s.id!=='STRANGER');
+  }
 });
