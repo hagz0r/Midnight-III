@@ -1,0 +1,163 @@
+'use strict';
+
+function createActorRenderer(
+  { session, taxi, weather, trafficState, trip },
+  gl,
+  programs,
+  models,
+  geometry,
+  cityTiles,
+) {
+  const { pole, box, mesh } = geometry;
+  const { jade } = Materials;
+  const { near } = cityTiles;
+  const { mod, smooth, sq, lerp } = GameMath;
+  const { PI, cos, hypot, abs, sin, min, max, floor } = Math;
+  const { warp, avenue } = Roads;
+  const { loc, solid } = programs;
+  const { fleet, pedestrians, passengerMesh, carmesh, doorPanel } = models;
+  const mechBank = new Map();
+  function mechPose(lift, style) {
+    let key = style * 40 + lift;
+    if (mechBank.has(key)) return mechBank.get(key);
+    let u = lift / 16,
+      ivory = [0.948, 0.81, 0.64],
+      scarlet = [0.945, 0.067, 0.02],
+      color = style ? ivory : scarlet,
+      carbon = [0.064, 0.052, 0.133],
+      orange = [1, 0.38, 0.039],
+      core = 4.95 - 0.94 * u;
+    function link(a, b, w, d, c = color) {
+      pole(a, b, w, c, 25, d, 6);
+    }
+    link([0, core - 0.38, 0], [0, core + 0.9, 0], 1.01, 0.54, carbon);
+    link([0, core + 0.65, 0], [0, core + 2.65, 0], 0.57, 1.82, color);
+    link([0, core + 2.65, 0], [0, core + 3.22, 0], 1.86, 0.76, scarlet);
+    link([0, core + 3.12, -0.18], [0, core + 4, -0.59], 0.49, 0.67, scarlet);
+    link([0, core + 4, -0.59], [0, core + 4.53, -0.48], 0.665, 0.08, color);
+    box(0, core + 3.86, -1.166, 0.86, 0.12, 0.14, jade, 4);
+    for (let m of [-1, 1]) {
+      let knee = [m * 1.24, core - 2.02 + u * (1.21 + m * 0.87), u * m * 1.85 - 0.66],
+        heel = [m * 1.39, 0.27 + (2.23 + m) * u, 1.51 * u + m * u + 0.1];
+      link([m * 0.6, core, 0], knee, 0.7, 0.47);
+      link(knee, heel, 0.53, 0.27, carbon);
+      box(heel[0], heel[1], heel[2] - 0.34, 0.75, 0.54, 1.44, color, 25);
+      let sh = [1.82 * m, core + 2.69, 0],
+        el = [m * (2.17 + 1.29 * u), core + 0.76 + 1.47 * u, -m * u],
+        hand = [m * (2.31 + 2.1 * u), core - 1.38 + 2.28 * u, -m * u * 2 - 0.45];
+      link(sh, [m * 2.48, core + (style ? 3.22 : 5.92), 0.38], 0.94, 0.089);
+      link(sh, el, 0.58, 0.32, carbon);
+      link(el, hand, 0.57, 0.29);
+      link(el, [el[0], el[1] + 0.61, el[2]], 0.64, 0.43, orange);
+      box(...hand, 0.62, 0.78, 0.72, carbon, 25);
+      link([0, core + 1.59, -1], [m * 1.61, core + 2.66, -0.44], 0.25, 0.32, style ? scarlet : orange);
+    }
+    let result = mesh();
+    mechBank.set(key, result);
+    return result;
+  }
+  function skylineRobots(pose) {
+    for (let t of near) {
+      if (t.D !== 6) continue;
+      let style = mod(Math.round(t.Z / 128) + Math.round(t.X / 128), 2),
+        b = t.Z + 31.98;
+      let phase = ((session.time + style * 3.9 + t.X / 64) * PI) / 5.7,
+        u = cos(phase),
+        lift = 1 - u * u;
+      let a = t.X + warp(b) + u * (16.75 + avenue(Math.round(t.X / 128)));
+      if (hypot(a - taxi.x, b - taxi.z) > 146) continue;
+      pose(
+        mechPose(Math.round(lift * 16), style),
+        a,
+        b,
+        Math.sin(phase) * 0.76,
+        0,
+        7.38 + lift * (style ? 9 : 5),
+        0,
+      );
+    }
+  }
+
+  function avoidTaxi(a, b) {
+    if (taxi.elevation > 1 || abs(taxi.x - a) > 13 || abs(taxi.z - b) > 13) return [a, b];
+    let i = cos(taxi.yaw),
+      j = sin(taxi.yaw),
+      side = (a - taxi.x) * i - (b - taxi.z) * j,
+      f = (a - taxi.x) * j + (b - taxi.z) * i;
+    let k = smooth((4.7 + min(7, abs(taxi.speed) * 0.25) - abs(f)) / 2.1);
+    let step = (side < 0 ? -1 : 1) * k * max(0, 1.84 - abs(side));
+    return [a + i * step, b - j * step];
+  }
+  function drawActors(rear = false) {
+    function pose(obj, a, b, r, v = 0, h = 0, p = 0) {
+      gl.uniform4f(loc(solid, 'poseFX'), h, p, v === 1 ? taxi.lean : 0, v === 1 ? taxi.spring : 0);
+      gl.uniform4f(loc(solid, 'body'), a, b, sin(r), cos(r));
+      gl.uniform1i(loc(solid, 'role'), v);
+      obj.draw();
+    }
+    gl.uniform1i(loc(solid, 'vehicle'), 1);
+    if (weather.anime > 0.01) skylineRobots(pose);
+    for (let [a, b, r, id, h, p] of trafficState.cars) pose(fleet[id], a, b, r, 0, h, p);
+    for (let T of near) {
+      for (let [a, b, dir, side, f, k] of T.crowds) {
+        if (sq(a - taxi.x) + sq(b - taxi.z) > sq(67)) continue;
+        let q = session.time * 0.086 + f,
+          dir2 = cos(q) > 0 ? 0 : PI,
+          h = sin(q) * 14.83;
+        let X = a + (dir ? h : warp(b + h) - warp(b)),
+          Z = b + (dir ? 0 : h);
+        pose(pedestrians[floor(session.time * 8 + f) % 8], ...avoidTaxi(X, Z), (dir ? PI * 0.5 : 0) + dir2);
+      }
+      if (!rear)
+        for (let [a, b] of T.actors) {
+          let green = mod(session.time + floor(a * 0.015) * 3, 17) > 8;
+          trafficState.flow.push([
+            a,
+            green ? 4.56 : 5.33,
+            b + (b > taxi.z ? -0.23 : 0.23),
+            green ? 0.08 : 1.36,
+            green ? 1.309 : 0.042,
+            green ? 0.619 : 0.007,
+            0.963,
+            0.98,
+            1,
+          ]);
+        }
+    }
+    if (trip.target && !trip.riding && trip.onDuty) {
+      let [a, b] = avoidTaxi(...trip.target);
+      if (trip.boarding) {
+        let u = 1 - trip.boarding / 1.47;
+        a = lerp(a, taxi.x + cos(taxi.yaw) * 1.13 - sin(taxi.yaw) * 0.72, u);
+        b = lerp(b, taxi.z - sin(taxi.yaw) * 1.13 - cos(taxi.yaw) * 0.72, u);
+      }
+      if (hypot(a - taxi.x, b - taxi.z) < 105)
+        pose(passengerMesh(trip.rides % 20, !trip.boarding), a, b, Math.atan2(taxi.x - a, taxi.z - b), 2);
+    }
+    if (trip.leaving > 0)
+      pose(
+        passengerMesh(mod(trip.rides - 1, 20), false),
+        ...avoidTaxi(trip.exitPt[0], trip.exitPt[1] + (4 - trip.leaving) * 1.12),
+        0,
+      );
+    if (rear) return;
+    pose(
+      carmesh,
+      taxi.x,
+      taxi.z,
+      taxi.yaw,
+      1,
+      taxi.elevation,
+      taxi.deckSlope * cos(taxi.yaw) + taxi.pitchCar,
+    );
+    if (trip.doorOpen > 0)
+      pose(
+        doorPanel,
+        taxi.x + cos(taxi.yaw) * 1.02 + sin(taxi.yaw) * -0.19,
+        taxi.z - sin(taxi.yaw) * 1.02 + cos(taxi.yaw) * -0.19,
+        taxi.yaw - trip.doorOpen * 1.08,
+        0,
+      );
+  }
+  return { drawActors };
+}

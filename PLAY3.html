@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>MIDNIGHT III · Ночная смена</title>
+  <link rel="stylesheet" href="styles/game.css" />
+  <body>
+    <canvas id="world"></canvas>
+    <div id="shade"></div>
+    <div id="hud" class="intro">
+      <div id="splash">
+        <div class="kicker">
+          <span class="check"></span>
+          НОЧНАЯ СМЕНА / III
+        </div>
+        <h1>MIDNIGHT</h1>
+        <div class="credit">NEW HOLLYWOOD &nbsp; / &nbsp; 02:17</div>
+      </div>
+      <header id="place">
+        <div id="state">TAXI</div>
+        <div>
+          <b id="district">Новый Голливуд</b>
+          <small id="time">02:17</small>
+        </div>
+      </header>
+      <div id="caption" hidden></div>
+      <div id="job">
+        <div id="notice"></div>
+        <div id="address"></div>
+      </div>
+      <button id="next" title="Следующая запись · N" aria-label="Следующая запись">
+        <svg viewBox="0 0 24 24">
+          <path d="M6 5 16 12 6 19Z" fill="currentColor" />
+          <path d="M19 5V19" />
+        </svg>
+      </button>
+
+      <nav>
+        <button id="cam" title="Сменить камеру · C" aria-label="Сменить камеру">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 6h4l2-3h6l2 3h4q1 0 1 2v11H2V8q0-2 1-2Z" />
+            <circle cx="12" cy="12.5" r="4" />
+          </svg>
+        </button>
+        <button id="volume" title="Звук · M" aria-label="Звук">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 9h4l5-4v14l-5-4H3Z" />
+            <path id="wave" d="M16 8q4 4 0 8m3-11q7 7 0 14" />
+          </svg>
+        </button>
+        <button id="pause" title="Пауза и управление · Esc" aria-label="Пауза и управление">
+          <svg viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14m8-14v14" /></svg>
+        </button>
+      </nav>
+      <div id="trip">
+        <canvas id="map" width="340" height="340"></canvas>
+        <button id="radio" title="Музыка · F">
+          <span id="eq">
+            <i></i>
+            <i></i>
+            <i></i>
+            <i></i>
+            <i></i>
+          </span>
+          <span>
+            <small>MIDNIGHT FM</small>
+            <strong id="track">Main Title</strong>
+          </span>
+        </button>
+      </div>
+      <div id="boxMirror"><canvas id="mirrorFilm" width="960" height="220"></canvas></div>
+      <div id="prompt" hidden></div>
+      <div id="dash">
+        <div id="flowBar">
+          <span id="flowLabel">FLOW</span>
+          <div><i id="heat"></i></div>
+        </div>
+        <div class="row">
+          <div id="gear">N</div>
+          <div id="speed">0</div>
+          <div id="unit">КМ/Ч</div>
+        </div>
+        <div id="nit">
+          N₂O
+          <div id="meter"><div id="charge"></div></div>
+        </div>
+      </div>
+      <button id="start" disabled>Загрузка…</button>
+      <div class="touch" id="lt">
+        <button data-key="KeyA">‹</button>
+        <button data-key="KeyD">›</button>
+      </div>
+      <div class="touch" id="rt">
+        <button data-key="ShiftLeft">N₂O</button>
+        <button data-key="Space" aria-label="Ручник">Руч.</button>
+        <button data-key="KeyS">−</button>
+        <button data-key="KeyW">+</button>
+      </div>
+    </div>
+    <div id="menu" hidden>
+      <div id="panel">
+        <h1>MIDNIGHT</h1>
+        <div id="destination"></div>
+        <p id="result"></p>
+        <button id="showAtlas">Карта города · Tab</button>
+        <div class="sub">Переехать в район</div>
+        <div id="jump">
+          <button data-region="0">1 · Голливуд</button>
+          <button data-region="1">2 · Брюгге</button>
+          <button data-region="2">3 · Гонконг</button>
+          <button data-region="3">4 · Вегас</button>
+          <button data-region="4">5 · Россия</button>
+          <button data-region="5">6 · Куросава</button>
+          <button data-region="6">7 · Япония</button>
+          <button data-region="7">8 · Ташкент 2005</button>
+        </div>
+        <small>Переезд или возврат завершит текущий заказ.</small>
+        <button id="pick">Завершить приём заказов</button>
+        <div class="controls">
+          Заказы вкл. / выкл.
+          <b>T</b>
+        </div>
+        <div class="controls">
+          Следующий трек
+          <b>N</b>
+        </div>
+        <div class="controls">
+          Сигнал / вызов на гонку
+          <b>R / R R</b>
+        </div>
+        <button id="sprint">Ночной заезд · G</button>
+        <button id="shoot">Фоторежим · B</button>
+        <button id="contact">Фотоплёнка · K</button>
+        <button id="bridgeRace">Заезд по мосту · Две ветки</button>
+        <button id="flyover">Гонконг · Въезд на мост</button>
+        <button id="bypass">На скоростное шоссе</button>
+        <label>
+          Машины на дорогах
+          <input id="trafficOn" type="checkbox" checked />
+        </label>
+        <label>
+          Бесконечное нитро
+          <input id="unlimited" type="checkbox" />
+        </label>
+        <small>
+          Обгоны, повороты и дрифт пополняют нитро. Для заноса на скорости поверни, коротко нажми ручник и
+          держи газ. Перекладка повышает множитель. Выровняй машину, чтобы сохранить очки.
+        </small>
+        <label>
+          Зеркало · V
+          <input id="mirrorCheck" type="checkbox" checked />
+        </label>
+        <label>
+          Оклики с улицы
+          <input id="hails" type="checkbox" />
+        </label>
+        <label>
+          Шины, дождь и ветер
+          <input id="roadSound" type="range" min="0" max="100" value="30" />
+        </label>
+        <label>
+          Зерно
+          <input type="range" id="grain" value="59" min="0" max="145" />
+        </label>
+        <label>
+          Голос пассажиров
+          <input type="checkbox" checked id="voices" />
+        </label>
+        <label>
+          Реплики диджея
+          <input type="checkbox" checked id="dj" />
+        </label>
+        <label for="station">MIDNIGHT FM · 97.7</label>
+        <select id="station" aria-label="Запись в эфире"></select>
+        <label id="import">
+          ＋ Добавить музыку
+          <input type="file" id="files" accept="audio/*" multiple />
+        </label>
+        <small id="fileinfo">Локальные треки остаются до закрытия вкладки.</small>
+        <button id="full">Во весь экран</button>
+
+        <div class="controls">
+          Газ и тормоз / задний ход
+          <b>W S ・ ↑ ↓</b>
+        </div>
+        <div class="controls">
+          Руль
+          <b>A D ・ ← →</b>
+        </div>
+        <div class="controls">
+          Оглядеться
+          <b>Q E ・ мышь</b>
+        </div>
+        <div class="controls">
+          Ручник
+          <b>Пробел</b>
+        </div>
+        <div class="controls">
+          Нитро
+          <b>Shift</b>
+        </div>
+        <div class="controls">
+          Камера / фары
+          <b>C / L</b>
+        </div>
+        <div class="controls">
+          Радио / звук
+          <b>F / M</b>
+        </div>
+        <div class="controls">
+          Скрыть интерфейс
+          <b>H</b>
+        </div>
+        <button id="sampleCount">Записи эффектов · загрузка при старте</button>
+        <details>
+          <summary>Звук · Wikimedia Commons</summary>
+          <p>
+            Первая загрузка требует интернета. Дальше записи хранятся в этом браузере, если доступен кэш.
+            Использованы фрагменты, фильтры и изменение скорости.
+          </p>
+          <p>
+            <a href="https://commons.wikimedia.org/wiki/File:Car_Horn.wav" target="_blank" rel="noreferrer">
+              Car Horn.wav
+            </a>
+            · 15HPanska_Ruttner_Jan · PD / CC0
+          </p>
+          <p>
+            <a href="https://commons.wikimedia.org/wiki/File:M70.ogg" target="_blank" rel="noreferrer">
+              M70.ogg
+            </a>
+            · Johannes Maximilian ·
+            <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">
+              CC BY-SA 4.0
+            </a>
+          </p>
+          <p>
+            <a
+              href="https://commons.wikimedia.org/wiki/File:Starting_a_car_and_driving.ogg"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Starting a car and driving.ogg
+            </a>
+            · Stephan · PD / CC0
+          </p>
+          <p>
+            <a
+              href="https://commons.wikimedia.org/wiki/File:Metal_Clanging_Noises.ogg"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Metal Clanging Noises.ogg
+            </a>
+            · Camshaft64 ·
+            <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">
+              CC BY-SA 4.0
+            </a>
+          </p>
+          <p>
+            <a
+              href="https://commons.wikimedia.org/wiki/File:Garage_door_closing.ogg"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Garage door closing.ogg
+            </a>
+            · ezwa · PD / CC0
+          </p>
+          <p>
+            <a
+              href="https://commons.wikimedia.org/wiki/File:Rubber_squeaking.ogg"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Rubber squeaking.ogg
+            </a>
+            · Stephan · PD / CC0
+          </p>
+          <p>
+            <a href="https://commons.wikimedia.org/wiki/File:Rain.ogg" target="_blank" rel="noreferrer">
+              Rain.ogg
+            </a>
+            · ジダネ · PD / CC0
+          </p>
+          <p>
+            <a
+              href="https://commons.wikimedia.org/wiki/File:Model_500_Telephone_British_ring.ogg"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Model 500 Telephone British ring.ogg
+            </a>
+            · CianMcCann · PD / CC0
+          </p>
+          <p>
+            <a
+              href="https://commons.wikimedia.org/wiki/File:Churchbells.ogg"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Churchbells.ogg
+            </a>
+            · Natalie · PD / CC0
+          </p>
+          <p>
+            <a href="https://commons.wikimedia.org/wiki/File:Applause_i.ogg" target="_blank" rel="noreferrer">
+              Applause i.ogg
+            </a>
+            · thore · PD / CC0
+          </p>
+          <p>
+            <a
+              href="https://commons.wikimedia.org/wiki/File:Heavy_breathing_2.ogg"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Heavy breathing 2.ogg
+            </a>
+            · ezwa · PD / CC0
+          </p>
+          <p>
+            <a href="https://commons.wikimedia.org/wiki/File:Fireworks.ogg" target="_blank" rel="noreferrer">
+              Fireworks.ogg
+            </a>
+            · Stephan · PD / CC0
+          </p>
+        </details>
+        <label>
+          Машина и город
+          <input type="range" id="sfx" value="76" min="0" max="100" />
+        </label>
+        <label>
+          Музыка
+          <input type="range" id="music" value="65" min="0" max="100" />
+        </label>
+        <button id="back">Продолжить</button>
+        <button id="reset">В начало района · U</button>
+      </div>
+    </div>
+    <pre id="err" hidden></pre>
+    <div id="chart" hidden>
+      <section>
+        <span id="atlasInfo"></span>
+        <button id="closeAtlas">Закрыть · Tab</button>
+      </section>
+      <canvas width="1200" height="1200" id="atlas"></canvas>
+      <section>
+        <span>Север ↑　 Светлые улицы освещены лучше</span>
+        <button id="zoomAtlas"></button>
+      </section>
+    </div>
+    <div id="camTools" hidden>
+      <div class="filmTop">
+        <span>
+          ● &nbsp; 35 MM &nbsp; / &nbsp;
+          <b id="stock">36</b>
+        </span>
+        <button id="byeCam">К машине · B</button>
+      </div>
+      <div class="filmBottom">
+        <label>
+          Объектив
+          <select id="lensMM">
+            <option>18</option>
+            <option selected>28</option>
+            <option>35</option>
+            <option>50</option>
+            <option>85</option>
+          </select>
+          мм
+        </label>
+        <button id="snap">Снять · Пробел</button>
+        <button id="openRoll">Плёнка · K</button>
+      </div>
+      <div id="frameHint">Тяни мышью для поворота · Колесо для дистанции · ↑ ↓ для наклона</div>
+    </div>
+    <div id="contactSheet" hidden>
+      <div class="filmTop">
+        <span>
+          MIDNIGHT &nbsp; / &nbsp;
+          <b id="countRoll"></b>
+        </span>
+        <button id="sheetSave">Сохранить лист</button>
+        <button id="newRoll">Новая плёнка</button>
+        <button id="closeRoll">Назад · K</button>
+      </div>
+      <div id="photos"></div>
+      <p id="photoTip"></p>
+    </div>
+
+    <audio id="song" preload="auto"></audio>
+    <img hidden id="cast" src="assets/portraits/cast.png" alt="" />
+    <img hidden id="castJP" src="assets/portraits/castJP.png" alt="" />
+
+    <script src="assets/textures/signs.js"></script>
+    <script src="src/core/math.js"></script>
+    <script src="src/physics/vehicle.js"></script>
+    <script src="src/physics/drift.js"></script>
+    <script src="src/core/state.js"></script>
+    <script src="src/physics/collision.js"></script>
+    <script src="src/world/roads.js"></script>
+    <script src="src/world/districts.js"></script>
+    <script src="src/world/climate.js"></script>
+    <script src="src/render/materials.js"></script>
+    <script src="src/render/programs.js"></script>
+    <script src="src/render/textures.js"></script>
+    <script src="src/render/geometry.js"></script>
+    <script src="src/render/models.js"></script>
+    <script src="src/world/district-builder.js"></script>
+    <script src="src/world/city.js"></script>
+    <script src="src/render/actors.js"></script>
+    <script src="src/render/particles.js"></script>
+    <script src="src/render/renderer.js"></script>
+    <script src="src/ui/mirror.js"></script>
+    <script src="src/ui/hud.js"></script>
+    <script src="src/ui/atlas.js"></script>
+    <script src="src/ui/photo.js"></script>
+    <script src="src/game/taxi.js"></script>
+    <script src="src/game/races.js"></script>
+    <script src="src/game/traffic.js"></script>
+    <script src="src/game/rewards.js"></script>
+    <script src="src/audio/samples.js"></script>
+    <script src="src/audio/audio.js"></script>
+    <script src="src/game/session.js"></script>
+    <script src="src/ui/controls.js"></script>
+    <script src="src/game/driving.js"></script>
+    <script src="src/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,143 @@
+'use strict';
+
+function createAtlas({ taxi, session, trip, weather }, fares, races, togglePause) {
+  const { warp, span, districtNo, dimRoad, fork } = Roads;
+  const { names } = Districts;
+  const { pathTo } = fares;
+  const { raceLine } = races;
+  const { TAU } = GameMath;
+  let wideMap = true,
+    mapFromPause = false;
+  function cityChart() {
+    const g = $('atlas').getContext('2d');
+    let a = taxi.x - warp(taxi.z),
+      b = taxi.z,
+      scale = wideMap ? 1200 / (3 * span) : 1200 / 2048;
+    let A = wideMap ? Math.round(a / span) * span : a,
+      B = wideMap ? Math.round(b / span) * span : b;
+    let U = (m) => 600 + (m - A) * scale,
+      V = (m) => 600 - (m - B) * scale;
+    let i = Math.round(a / span),
+      j = Math.round(b / span),
+      radius = wideMap ? 25 : 9;
+    g.fillStyle = '#10100e';
+    g.fillRect(0, 0, 1200, 1200);
+    let palette = ['#422115', '#3c3024', '#09362f', '#431e2f', '#1f303a', '#2c2d2c', '#442049', '#76502a'];
+    let captions = [];
+    for (let u = i - 1; u <= i + 1; u++)
+      for (let v = j - 1; v <= j + 1; v++) {
+        let D = districtNo(u, v),
+          X = U(u * span),
+          Y = V(v * span),
+          L = span * scale;
+        g.fillStyle = palette[D];
+        g.fillRect(X - L / 2, Y - L / 2, L, L);
+        g.strokeStyle = '#ecdfbc88';
+        g.lineWidth = 2;
+        g.strokeRect(X - L / 2, Y - L / 2, L, L);
+        if (wideMap) captions.push([X, Y - L * 0.34, D]);
+      }
+    let t = Math.round(A / 128),
+      h = Math.round(B / 128);
+    for (let u = t - radius; u <= t + radius; u++)
+      for (let v = h - radius; v <= h + radius; v++) {
+        let X = U(u * 128),
+          Y = V(v * 128),
+          L = 64 * scale;
+        for (let dir of [0, 1]) {
+          let dark = dimRoad(u, v, dir);
+          g.beginPath();
+          g.moveTo(X - dir * L, Y - (1 - dir) * L);
+          g.lineTo(X + dir * L, Y + (1 - dir) * L);
+          g.lineWidth = wideMap ? (dark ? 1.45 : 2.7) : 8;
+          g.strokeStyle = dark ? '#d9d1bd29' : '#eecf9478';
+          g.stroke();
+        }
+      }
+    for (let u = i - 1; u <= i + 1; u++)
+      for (let v = j - 1; v <= j + 1; v++) {
+        if (districtNo(u, v) !== 2) continue;
+        for (let s of [-1, 1]) {
+          g.beginPath();
+          for (let n = 68; n <= 700; n += 4) g.lineTo(U(u * span + s * fork(n)), V(v * span + n));
+          g.lineWidth = wideMap ? 3 : 9;
+          g.strokeStyle = s < 0 ? '#ee6980' : '#73ecd1';
+          g.stroke();
+        }
+        if (!wideMap) {
+          g.fillStyle = '#99ffea';
+          g.font = 'bold 19px Arial';
+          g.fillText('Мост Коулун', U(u * span) + 29, V(v * span + 92));
+        }
+      }
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    for (let [X, Y, D] of captions) {
+      g.fillStyle = '#110f0be0';
+      g.fillRect(X - 161, Y - 26, 322, 52);
+      g.fillStyle = '#ffdfaf';
+      g.font = 'bold 26px Arial';
+      g.fillText(names[D].toUpperCase(), X, Y);
+    }
+    if (session.race) {
+      g.beginPath();
+      for (let { a, b } of session.race.pts) g.lineTo(U(raceLine(a, b) - warp(b)), V(b));
+      g.strokeStyle = '#ff6946';
+      g.lineWidth = 9;
+      g.stroke();
+    }
+    let path = pathTo();
+    if (path.length) {
+      g.beginPath();
+      g.moveTo(U(a), V(b));
+      for (let [m, n] of path) g.lineTo(U(m), V(n));
+      g.strokeStyle = '#ffbf3a';
+      g.lineWidth = 7;
+      g.stroke();
+      g.beginPath();
+      g.arc(U(trip.target[0] - warp(trip.target[1])), V(trip.target[1]), 13, 0, TAU);
+      g.fillStyle = '#fa4f26';
+      g.fill();
+      g.lineWidth = 3;
+      g.strokeStyle = '#fff';
+      g.stroke();
+    }
+    g.save();
+    g.translate(U(a), V(b));
+    g.rotate(taxi.yaw);
+    g.beginPath();
+    g.moveTo(0, -23);
+    g.lineTo(-16, 18);
+    g.lineTo(0, 11);
+    g.lineTo(16, 18);
+    g.closePath();
+    g.lineWidth = 6;
+    g.strokeStyle = '#13100e';
+    g.stroke();
+    g.fillStyle = '#fff7dc';
+    g.fill();
+    g.restore();
+    $('zoomAtlas').textContent = wideMap ? 'Улицы  ＋' : 'Районы  −';
+    $('atlasInfo').textContent = names[weather.region] + '   /   ' + (wideMap ? '6,53 км' : '2,05 км');
+  }
+  function chart() {
+    if ($('chart').hidden) {
+      mapFromPause = session.paused;
+      if (!session.paused) togglePause();
+      $('menu').hidden = true;
+      $('chart').hidden = false;
+      cityChart();
+    } else {
+      $('chart').hidden = true;
+      if (mapFromPause) $('menu').hidden = false;
+      else togglePause();
+    }
+  }
+  $('map').title = 'Карта · Tab';
+  $('map').onclick = $('showAtlas').onclick = $('closeAtlas').onclick = chart;
+  $('zoomAtlas').onclick = $('atlas').onclick = () => {
+    wideMap = !wideMap;
+    cityChart();
+  };
+  return { chart };
+}
