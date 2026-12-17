@@ -3,6 +3,8 @@
 const directorStorage = 'midnight.director.v2';
 
 function loadArtSettings(art) {
+  // Preserve an explicit saved opt-out when loading existing profiles.
+  art.options.blood = true;
   try {
     const saved = localStorage.getItem(directorStorage);
     if (saved) Object.assign(art, ArtProfiles.decode(saved));

@@ -14,35 +14,69 @@ function createDashboard(
   const { isNight, racerPosition, raceLine } = races;
   const dial = $('dial').getContext('2d');
   let needle=0, amount=0;
+  let rides=trip.rides, photos=[];
+  try {photos=JSON.parse(localStorage.getItem('night.photos')||'[]').filter(x=>Number.isInteger(x)&&x>=0&&x<28).slice(0,2)} catch {}
+  function printPhotos(){
+    $('souvenirs').replaceChildren(...photos.map(id=>{
+      const card=document.createElement('span'), img=document.createElement('i');
+      img.style.backgroundPosition=(8+182*(id%7))/11.68+'% '+[71,246,408,557][Math.floor(id/7)]/6.08+'%';
+      card.append(img);
+      return card;
+    }));
+  }
+  printPhotos();
   function gauges() {
+    if(trip.rides>rides && trip.cast?.length){
+      photos=[...trip.cast,...photos].slice(0,2);
+      try {localStorage.setItem('night.photos',JSON.stringify(photos))}catch{}
+      printPhotos();
+    }
+    rides=trip.rides;
     const g=dial;
     needle+=(abs(taxi.speed)*3.6-needle)*.16;
     amount+=((trip.riding || trip.leaving?trip.fare:trip.earned)-amount)*.23;
     if (abs(amount-trip.fare)<.006 && trip.riding) amount=trip.fare;
     $('state').textContent='$ '+amount.toFixed(2);
     $('state').classList.toggle('busy',trip.riding);
-    g.clearRect(0,0,440,440);
-    g.save();g.translate(220,220);
-    const start=.76*Math.PI, sweep=1.48*Math.PI;
+    g.clearRect(0,0,566,440);
+    function face(x,y,r,a,b,value,label){
+      g.save();g.translate(x,y);
+      const shade=g.createRadialGradient(0,0,1,0,0,r);
+      shade.addColorStop(0,'#060609c7');shade.addColorStop(1,'#100d0a86');
+      g.fillStyle=shade;g.beginPath();g.arc(0,0,r,0,TAU);g.fill();
+      g.strokeStyle='#c6935b80';g.lineWidth=2;g.stroke();
+      g.textAlign='center';g.textBaseline='middle';g.font='italic bold 20px Arial';
+      for(let i=0;i<=12;i++){
+        const t=a+b*i/12,x=Math.cos(t),y=Math.sin(t);
+        g.strokeStyle=i===0||i===12?'#f43824':'#ffeac3';g.lineWidth=i%6?2:5;
+        g.beginPath();g.moveTo(x*r,y*r);g.lineTo(x*(r-10),y*(r-10));g.stroke();
+        if(i%6===0){g.fillStyle='#fff1ce';g.fillText((i-6)*5,x*(r-27),y*(r-27))}
+      }
+      g.rotate(a+b*value);g.fillStyle='#eee2cf';g.beginPath();g.moveTo(r-4,0);g.lineTo(-9,-5);g.lineTo(-9,5);g.fill();g.restore();
+    }
+    face(94,342,87,1.95,2.4,clamp(.5+camera.acceleration*.025));
+    g.save();g.translate(351,220);
+    g.fillStyle='#0907079c';g.beginPath();g.arc(0,0,181,0,TAU);g.fill();
+    const start=.5*Math.PI, sweep=1.24*Math.PI;
     function arc(r,from,to,color,width) {
       g.beginPath();g.arc(0,0,r,start+sweep*from,start+sweep*to);
       g.lineWidth=width;g.strokeStyle=color;g.stroke();
     }
-    arc(191,0,1,'#432d21',21);
-    if (taxi.nitro>0) arc(191,0,taxi.nitro,'#52cadd',19);
+    arc(191,.42,1,'#432d21',21);
+    if (taxi.nitro>0) arc(191,.42,.42+.58*taxi.nitro,'#52cadd',19);
     arc(170,0,1,'#eda96b',2);arc(164,.8,1,'#e44029',10);
     g.textAlign='center';g.textBaseline='middle';g.font='italic bold 22px Arial';
     g.fillStyle='#ffdda4';
-    for(let i=0;i<=50;i++){
-      const theta=start+sweep*i/50;
+    for(let i=0;i<=45;i++){
+      const theta=start+sweep*i/45;
       const x=Math.cos(theta),y=Math.sin(theta);
       g.beginPath();g.moveTo(x*166,y*166);
       const r=i%5?156:143;
       g.lineTo(x*r,y*r);g.lineWidth=i%5?2:5;g.strokeStyle='#ffe2ac';g.stroke();
-      if (!(i%5)) g.fillText(i*6,x*123,y*123);
+      if (!(i%5)) g.fillText(i/5,x*123,y*123);
     }
-    g.rotate(start+sweep*clamp(needle/300));
-    g.fillStyle='#ff8136';g.shadowColor='#ff391a';g.shadowBlur=12;
+    g.rotate(start+sweep*clamp(needle/((Number(taxi.gear)||1)*47+14)));
+    g.fillStyle='#fff0da';g.shadowColor='#ff391a';g.shadowBlur=12;
     g.beginPath();g.moveTo(159,0);g.lineTo(-20,-6);g.lineTo(-20,6);g.fill();
     g.beginPath();g.arc(0,0,11,0,TAU);g.fill();g.restore();
   }
@@ -129,7 +163,7 @@ function createDashboard(
         : trip.boarding > 0
           ? 'Открывается дверь'
           : canStop()
-            ? 'Остановись  ·  Пробел'
+            ? (trip.riding ? 'Остановись  ·  Пробел' : 'Остановись и посигналь  ·  R')
             : trip.riding
               ? trip.stopName
               : 'Пассажир';

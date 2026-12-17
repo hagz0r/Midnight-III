@@ -87,7 +87,7 @@ function bindControls(
   };
   function switchCamera() {
     camera.mode = (camera.mode + 1) % CameraModes.length;
-    $('cam').title = CameraModes[camera.mode] + ' · C';
+    $('cam').title = CameraModes[camera.mode] + ' · V';
     if (session.running) session.hint(CameraModes[camera.mode], 1.1);
   }
   $('cam').onclick = switchCamera;
@@ -140,7 +140,7 @@ function bindControls(
       album();
       return;
     }
-    if (k === 'KeyV') {
+    if (k === 'KeyJ') {
       camera.mirrorOn = !camera.mirrorOn;
       $('mirrorCheck').checked = camera.mirrorOn;
       return;
@@ -176,9 +176,16 @@ function bindControls(
       playFX('horn', 0.48, 1, 0, 0.37);
       playFX('horn', 0.108, 0.818, 0.011, 0.316, -0.09, 1600);
       if (session.time - tap < 0.52 && (trafficState.rival || session.atGrid) && !session.race) {
+        trip.call=null;
         challenge();
         tap = -2;
-      } else tap = session.time;
+      } else {
+        tap = session.time;
+        if (!session.race && !trip.riding && fares.canStop()) {
+          trip.call=trip.target;
+          trip.callTime=tap+((trafficState.rival || session.atGrid)?.52:0);
+        }
+      }
       return;
     }
     if (k === 'KeyM') mute();
@@ -186,7 +193,8 @@ function bindControls(
       run();
       musicToggle();
     }
-    if (k === 'KeyC') switchCamera();
+    if (k === 'KeyV') switchCamera();
+    if (k === 'KeyC') camera.peekUntil=session.time+.22;
     if (k === 'KeyL') taxi.lightsOn = 1 - taxi.lightsOn;
     if (k === 'KeyH') {
       $('hud').hidden = session.hidden = !session.hidden;
