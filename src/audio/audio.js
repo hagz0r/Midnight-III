@@ -33,39 +33,25 @@ function createAudio(state) {
       return;
     try {
       speechSynthesis.cancel();
-      let a = new SpeechSynthesisUtterance(s.replace('CHAM!', 'Чам'));
+      let a = new SpeechSynthesisUtterance(s);
       a.lang = 'ru-RU';
       a.pitch = [0.97, 1.01, 0.94, 1.04][trip.rides % 4];
       a.rate = [0.97, 1.03, 0.95, 1][trip.rides % 4];
-      if (trip.riding && trip.guest >= 0) {
-        a.pitch = [
-          1.04, 0.89, 0.77, 0.95, 1.14, 0.85, 1.08, 1.24, 1.09, 1.02, 1.05, 0.86, 0.74, 0.98, 1, 0.81, 0.69,
-          1.07, 0.87, 0.98,
-        ][trip.guest];
-        a.rate = [
-          0.89, 0.88, 0.81, 0.99, 1.02, 0.87, 1.04, 0.94, 0.93, 0.84, 1.15, 0.84, 0.92, 0.87, 1.01, 0.88,
-          0.91, 0.85, 0.88, 0.94,
-        ][trip.guest];
+      const actor = trip.riding ? trip.speaker : -1;
+      if (actor >= 0) {
+        a.pitch = [0,2,7,8,12,14,16,18,20,24,26].includes(actor) ? 1.09 : .9;
+        a.rate = .89 + (actor % 5)*.042;
       }
       a.volume = 0.52 * ($('sfx').value / 100);
       let vs = speechSynthesis.getVoices().filter((t) => t.lang?.startsWith('ru') && t.localService);
-      if (vs.length) a.voice = vs[trip.rides % vs.length];
+      if (vs.length) a.voice = vs[Math.max(0,actor) % vs.length];
       speechSynthesis.speak(a);
       speechUntil = session.time + min(seconds, s.length * 0.064 + 0.74);
     } catch {}
   }
-  function cabinMute() {
-    let t = session.time - trip.seatAt;
-    return trip.riding &&
-      ((trip.guest === 17 && t > 2 && t < 3.34) || (trip.guest === 12 && t > 1.4 && t < 4.1))
-      ? 0.026
-      : 1;
-  }
+  function cabinMute() { return 1; }
   function cabinVolume() {
-    return (
-      cabinMute() *
-      (trip.riding && [1, 5, 14, 19].includes(trip.guest) && session.time - trip.seatAt < 11 ? 0.07 : 1)
-    );
+    return trip.riding && trip.guest===0 && trip.line>0 ? .42 : 1;
   }
   function gain(v, out) {
     let g = ac.createGain();
@@ -249,7 +235,7 @@ function createAudio(state) {
     mix.gain.setTargetAtTime(muted ? 0 : 0.82, ac.currentTime, 0.032);
     fxBus.gain.setTargetAtTime($('sfx').value / 100, ac.currentTime, 0.05);
   }
-  const deck = $('song');
+  let deck = $('song'), tail = new Audio(), fade = 1, duck = 1, stamp = 0;
   const library = [
     { title: 'Bernard Herrmann — Main Title' },
     { title: 'berlioz, Ted Jasper — deep in it' },
@@ -280,7 +266,17 @@ function createAudio(state) {
     library.push({ title });
   function musicLevel() {
     let v = playing && !muted ? +$('music').value * 0.0074 : 0;
-    deck.volume = clamp(v * (speechUntil > session.time ? 0.34 : 1) * cabinVolume() * impactGain());
+    const dt = Math.max(0,Math.min(.1,session.time-stamp));
+    stamp = session.time;
+    const talking = speechUntil > session.time;
+    duck += ((talking ? .32 : 1)-duck)*(1-Math.exp(-dt*(talking ? 10 : 2.8)));
+    if (fade<1 && deck.readyState>=2 && !deck.paused) {
+      fade = Math.min(1,fade+dt/2.6);
+      if (fade===1) tail.pause();
+    }
+    const level = clamp(v*duck*cabinVolume()*impactGain());
+    deck.volume = level*Math.sin(fade*Math.PI/2);
+    tail.volume = level*Math.cos(fade*Math.PI/2);
   }
   function playSong() {
     if (!playing || session.paused) return;
@@ -296,13 +292,22 @@ function createAudio(state) {
     playSong();
   }
   function switchSong(n, dj = true) {
-    deck.pause();
+    if (playing && !deck.paused && !deck.ended && !session.paused) {
+      if (fade >= .5) [deck,tail] = [tail,deck];
+      deck.pause();
+      tail.onended = null;
+      deck.onended = nextDJ;
+      fade = 0;
+    } else {
+      tail.pause();
+      fade = 1;
+    }
     songIndex = mod(n, library.length);
     selection.value = String(songIndex);
     nowTitle = library[songIndex].title;
     deck.src = mediaURL(songIndex);
     if (
-      dj &&
+      dj && !trip.riding &&
       playing &&
       !session.paused &&
       session.running &&
@@ -337,8 +342,8 @@ function createAudio(state) {
   function musicToggle() {
     playing = !playing;
     startAudio();
-    if (!playing) deck.pause();
-    else playSong();
+    if (!playing) { deck.pause(); tail.pause(); }
+    else { playSong(); if (fade<1) tail.play().catch(()=>{}); }
     audioLevels();
     musicLevel();
   }
@@ -390,15 +395,30 @@ function createAudio(state) {
     let q = lists[weather.region],
       n = q[visits[weather.region]++ % q.length];
     if (n !== songIndex || force) switchSong(n, false);
+    if (!force && playing && !session.paused && !trip.riding && !trip.boarding &&
+        session.time >= trip.subtitleTime && $('dj').checked) {
+      words([
+        'Голливуд. У последнего сеанса опять полный зал.',
+        'В Брюгге пробили три. Часы на площади всё ещё спешат.',
+        'Гонконг. На верхнем ярусе моста сегодня видны звёзды.',
+        'Это Вегас. Оставьте пару фишек на такси.',
+        'На выезде из города метель. Держитесь следов впереди.',
+        'Куросава. Послушаем, как звучит тишина между нотами.',
+        'Япония. Кто сегодня видел рассвет с крыши поезда?',
+        'Ташкент, две тысячи пятый. Откройте окна пошире.',
+      ][weather.region],5);
+    }
   }
 
   function setPaused(paused) {
     if (paused) {
       deck.pause();
+      tail.pause();
       ac?.suspend();
       window.speechSynthesis?.cancel();
     } else {
       ac?.resume();
+      if (playing && fade<1) tail.play().catch(()=>{});
       playSong();
     }
     audioLevels();
