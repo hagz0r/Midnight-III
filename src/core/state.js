@@ -45,6 +45,7 @@ function createGameState() {
       acceleration: 0,
       surge: 0,
       lift: 0,
+      ground: 0,
       sway: 0,
       roll: 0,
       nod: 0,

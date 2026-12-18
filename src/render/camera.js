@@ -11,7 +11,6 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
   const springs = new Map();
   let hit = null;
   let age = 1;
-  let enginePhase = 0;
   let travel = 0;
   let lastX = taxi.x;
   let lastZ = taxi.z;
@@ -85,7 +84,7 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
     const closure = lerp(severity, Math.sqrt(severity), 0.7);
     camera.blink =
       options.blink && !options.reducedMotion ? min(0.91, eyelid * closure * profile.impactBlink * 0.89) : 0;
-    const intensity = options.reducedMotion ? 0.06 : options.strongShake ? 1 : 0.35;
+    const intensity = options.reducedMotion ? 0 : options.strongShake ? 1 : 0.24;
     camera.roll += degrees * direction * pulse * min(6, amplitude * profile.collisionRoll) * intensity;
     camera.sway -= hit.side * kick * 0.31 * intensity * profile.cameraInertia;
     camera.surge += hit.frontal * kick * 0.55 * intensity * profile.cameraInertia;
@@ -145,33 +144,40 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
     const drift = spring('slide', preview ? 0 : taxi.sliding, 15, dt);
     const load = preview ? turn : clamp(taxi.lateralAcceleration / 19, -1, 1);
     const lateral = lerp(load, turn, 0.16 + 0.24 * drift) * smooth(velocity / 0.16);
-    const inertia = profile.cameraInertia * motion;
-    const engine = taxi.engineRPM / 7000;
-    enginePhase += dt * (33 + 54 * engine);
+    const inertia = profile.cameraInertia * motion * (options.strongShake ? 0.85 : 0.6);
+    // Keep road texture below 5 Hz at top speed, with no added pitch or idle vibration.
     travel += dt * velocity * taxi.handling.speedLimit;
-    const shake = profile.cameraShake * (options.reducedMotion ? 0 : options.strongShake ? 1 : 0.26);
-    const rumble = sin(enginePhase) * (0.0007 + engine * 0.002 + fast * 0.004);
-    const road =
-      (sin(travel * 2.8) + 0.4 * sin(travel * 4.19)) *
-      moving *
-      (0.0015 + weather.oldTown * 0.007 + taxi.curbLevel * 0.012 + camera.rush * 0.009);
-    const gust = weather.mono * weather.gust * profile.windIntensity * 0.0025 * sin(weather.clock * 13);
+    const shake = options.reducedMotion ? 0 : profile.cameraShake * (options.strongShake ? 1 : 0.18);
+    const road = (sin(travel * 0.49) + 0.4 * sin(travel * 0.73)) * moving *
+      (weather.oldTown * 0.003 + taxi.curbLevel * 0.004 + camera.rush * 0.0035);
     const braking = spring('brake', max(-acceleration, 0), 16, dt);
     const pull = spring('pull', max(acceleration, 0), 9, dt);
     const pullback = driver ? 0 : drift * (0.94 + 0.42 * camera.close);
     camera.surge = (0.48 * braking - 0.5 * pull - pullback) * inertia;
     camera.sway = spring('lateral', -lateral * (0.34 + 0.19 * drift), 12, dt) * inertia;
-    camera.lift = (road + rumble + gust) * shake;
-    camera.nod = (braking * 0.031 - pull * 0.015) * inertia + camera.lift * 0.16;
+    camera.ground = cut || taxi.viaduct !== null
+      ? taxi.elevation
+      : lerp(camera.ground, taxi.elevation, 1 - exp(-dt * 10));
+    camera.lift = road * shake;
+    camera.nod = (braking * 0.031 - pull * 0.015) * inertia;
     if (!driver && taxi.airHeight > 0) camera.lift += taxi.airHeight * (options.reducedMotion ? 0.73 : 0.6);
     camera.roll = spring('drift', -lateral * (0.018 + 0.044 * drift), 10, dt) * inertia;
+    if (driver) {
+      // Follow the grade directly, but isolate the driver's head from short suspension strokes.
+      const slope = taxi.deckSlope * cos(taxi.yaw);
+      const pitch = spring('pitch', clamp(taxi.pitchCar - slope, -0.15, 0.15), 14, dt);
+      const lean = spring('lean', clamp(taxi.lean, -0.18, 0.18), 14, dt);
+      camera.nod -= slope + pitch * shake * 0.38;
+      camera.roll += lean * shake * 0.42;
+    }
     impact(dt, profile, options);
     camera.roll = clamp(camera.roll, -6 * degrees, 6 * degrees);
 
     followPath(dt, cut || driver || preview, options.reducedMotion);
     if (driver || preview) {
       const lead = spring('lookAhead', lateral * (driver ? 0.07 : 0.14), 14, dt) * inertia;
-      camera.camYaw += lead + (taxi.heading - taxi.yaw) * drift * 0.31;
+      const slip = spring('slip', (taxi.heading - taxi.yaw) * drift, 14, dt);
+      camera.camYaw += lead + slip * 0.31 * motion;
     }
     if (!camera.drag) {
       const look = ((session.down.KeyE || 0) - (session.down.KeyQ || 0) || session.pad?.look || 0) * 1.51;
@@ -210,7 +216,7 @@ function cameraView(camera, taxi, stage, clock, aspect) {
     fov = lerp(fov, 0.78 + narrow * 0.35, feature);
   }
   if (driver) {
-    pitch = 0.051 + camera.tilt + camera.nod * 1.22;
+    pitch = 0.051 + camera.tilt + camera.nod;
     fov = 1.05 + narrow * 0.3 + camera.fov;
   }
   if (camera.shooting) {
@@ -219,10 +225,7 @@ function cameraView(camera, taxi, stage, clock, aspect) {
     distance = camera.orbitRange;
     pitch = atan2(height - 0.95, distance) + camera.orbitTilt;
     roll = 0;
-  } else if (driver) {
-    pitch -= taxi.pitchCar;
-    roll += taxi.lean;
-  } else pitch -= taxi.deckSlope * cos(angle) * 0.68;
+  } else if (!driver) pitch -= taxi.deckSlope * cos(angle) * 0.68;
   const ox = sin(angle),
     oz = cos(angle);
   const sway = camera.shooting ? 0 : lerp(camera.sway, -1.54 * (1 - narrow), feature);
@@ -237,7 +240,8 @@ function cameraView(camera, taxi, stage, clock, aspect) {
       up + 0.72 + camera.lift,
     );
   } else {
-    eye = [taxi.x - ox * distance, taxi.elevation + height, taxi.z - oz * distance];
+    const ground = camera.shooting ? taxi.elevation : camera.ground;
+    eye = [taxi.x - ox * distance, ground + height, taxi.z - oz * distance];
     eye[0] += sway * oz;
     eye[2] -= sway * ox;
   }

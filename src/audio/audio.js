@@ -2,17 +2,50 @@
 
 function createAudio(state) {
   const { trip, session, taxi, bonus, trafficState, weather, camera, art } = state;
-  const { min, max, abs, exp } = Math;
+  const { min, abs, exp } = Math;
   const { clamp, lerp, smooth, mod } = GameMath;
   const deck = $('song');
   const selection = $('station');
-  const library = [...MidnightScore.tracks];
-  let songIndex = state.career?.region ?? weather.region;
-  let lastArea = songIndex;
+  const library = [
+    { title: 'Bernard Herrmann — Main Title' },
+    { title: 'berlioz, Ted Jasper — deep in it' },
+    { title: 'MF DOOM, Pebbles The Invisible Girl — Doomsday' },
+    { title: 'Aphex Twin — Xtal' },
+    { title: 'Jonny Greenwood — House of Woodcock' },
+    { title: 'Big Brother & The Holding Company, Janis Joplin — Summertime' },
+    { title: 'Aphex Twin — Pulsewidth' },
+    { title: 'The Game, 50 Cent — Hate It Or Love It' },
+    { title: 'A$AP Rocky — Tailor Swif' },
+    { title: 'Funkadelic — Maggot Brain' },
+    { title: 'Radiohead — Everything In Its Right Place' },
+    { title: 'Aphex Twin — Flim' },
+    { title: 'Sachiko Kanenobu — 青い魚' },
+    { title: 'Yuriy Loza — Плот' },
+    { title: '高橋 洋子 — The Cruel Angel’s Thesis (Director’s Edit)' },
+    { title: 'SEATBELTS — Rush' },
+    { title: 'Кино — Спокойная ночь' },
+    { title: "Ozoda — Ko'k jiguli" },
+    { title: 'Bu Qala — Samarqand Osh' },
+    { title: 'fakemink — Blow Me' },
+    { title: 'Dean Blunt, TYSON — Rinsed' },
+  ];
+  const lists = [
+    [0, 1, 2, 5],
+    [19, 20, 4],
+    [3, 6, 1],
+    [8, 7, 2],
+    [16, 13, 10, 9, 11],
+    [12, 11, 3],
+    [14, 15],
+    [17, 18],
+  ];
+  const visits = Array(lists.length).fill(0);
+  let lastArea = state.career?.region ?? weather.region;
+  let songIndex = lists[lastArea][0];
   let playing = true;
   let muted = false;
   let speechUntil = 0;
-  let ac, mix, fxBus, driveFilter, ambientBus, musicBus, bank, ambience, radio, score;
+  let ac, mix, fxBus, driveFilter, ambientBus, bank, ambience;
   const loops = {};
 
   const settingKey = 'midnight.audio.v1';
@@ -110,10 +143,8 @@ function createAudio(state) {
       driveFilter.Q.value = -2;
       driveFilter.connect(fxBus);
       ambientBus = gain(0, mix);
-      musicBus = gain(0, mix);
       bank = createSampleBank(ac);
       ambience = createAmbience(ac, state, ambientBus, gain, bed, playFX);
-      radio = MidnightScore.create(ac, musicBus, bank);
       ac.resume();
     }
     audioLevels();
@@ -191,19 +222,8 @@ function createAudio(state) {
   function phasePass(chain = 1) {
     const now = ac.currentTime;
     if (now < nextPass || muted || +$('sfx').value === 0) return;
-    // User tracks have no chord map. Use the district's opening chord.
-    const track = score ? library[songIndex] : MidnightScore.tracks[weather.region];
-    const gap = 7.5 / track.bpm;
-    nextPass = now + gap;
-    const step = mod(chain - 1, 4);
-    const pan = step % 2 ? 0.54 : -0.54;
-    function ping(index, delay, level, side) {
-      const chord = score?.chordAt(now + delay) ?? track.chords[0];
-      const midi = chord[1 + index % 4] + (index < 4 ? 12 : 24);
-      playFX('phase', level, 2 ** ((midi - 72) / 12), delay, 0.33, side, 5100);
-    }
-    ping(step, 0, 0.24, pan);
-    ping(step + 2, gap, 0.2, -pan);
+    nextPass = now + 0.09;
+    playFX('relay', 0.2, 1.4, 0, 0.18, chain % 2 ? -0.54 : 0.54, 5100);
   }
   function cues(preview = false) {
     const bus = preview ? ambientBus : fxBus;
@@ -250,11 +270,6 @@ function createAudio(state) {
     motorLoad = lerp(motorLoad, gas * (taxi.shiftDelay ? 0.28 : 1), 1 - exp(-dt * 15));
     ambience(dt, texture * quiet);
     cues();
-    if (score) {
-      const urgency = state.sunrise?.active ? 0.2 + 0.8 * state.sunrise.dawn : 0;
-      const energy = clamp(0.67 * motion + 0.54 * nos + 0.61 * bonus.flowFX + (session.race ? 0.48 : urgency));
-      if (score.update(energy)) nextDJ();
-    }
     fxBus.gain.setTargetAtTime(quiet * (1 - 0.21 * bonus.flowFX) * (1 - weather.ice * 0.21), ac.currentTime, 0.079);
     if (prevPedal && !gas && rev > 0.47 && session.time > exhaustAt) {
       exhaustAt = session.time + 0.72;
@@ -277,10 +292,8 @@ function createAudio(state) {
   function audition(enabled) {
     if (enabled && !ac) startAudio();
     if (!ac) return;
-    for (const bus of [fxBus, musicBus]) {
-      bus.gain.cancelScheduledValues(ac.currentTime);
-      bus.gain.setValueAtTime(0, ac.currentTime);
-    }
+    fxBus.gain.cancelScheduledValues(ac.currentTime);
+    fxBus.gain.setValueAtTime(0, ac.currentTime);
     ambientBus.gain.setTargetAtTime(0, ac.currentTime, 0.027);
     if (enabled) ac.resume();
     else ac.suspend();
@@ -305,33 +318,31 @@ function createAudio(state) {
     const duck = speechUntil > session.time || session.rewinding ? 0.31 : 1;
     const dive = phasing ? (1 - smooth((ac.currentTime - diveAt) / 0.82)) * ($('sfx').value / 100) : 0;
     const volume = level * duck * impactGain() * (1 - 0.28 * (state.sunrise?.dawn || 0)) * (1 - 0.48 * dive);
-    if (ac) musicBus.gain.setTargetAtTime(volume, ac.currentTime, 0.067);
-    if (library[songIndex].url) deck.volume = clamp(volume * 0.74);
+    deck.volume = clamp(volume * 0.74);
+  }
+  function mediaURL(index) {
+    return library[index].url || 'assets/music/track-' + index + '.m4a';
   }
   function playSong() {
     if (!playing || session.paused || !session.running) return;
     musicLevel();
-    if (!library[songIndex].url) {
-      if (radio && !score) score = radio.play(library[songIndex]);
-      return;
-    }
+    if (!deck.src) deck.src = mediaURL(songIndex);
     const requested = songIndex;
     deck.play()?.catch((error) => {
       if (error.name === 'AbortError' || session.paused || !playing || requested !== songIndex) return;
-      session.hint(localize('Запись не открылась · включён городской эфир', 'Couldn’t play that track · Back to city radio'), 4);
-      switchSong(weather.region, false);
+      if (library[requested].url) {
+        session.hint(localize('Запись не открылась · включён городской эфир', 'Couldn’t play that track · Back to city radio'), 4);
+        switchSong(lists[weather.region][0], false);
+      } else {
+        session.hint(localize('Запись не открылась · N — следующая', 'Couldn’t play that track · N for next'), 4);
+      }
     });
   }
-  function stopSong() {
-    deck.pause();
-    score?.stop(session.paused);
-    score = null;
-  }
   function switchSong(index, dj = true) {
-    stopSong();
+    deck.pause();
     songIndex = mod(index, library.length);
     selection.value = String(songIndex);
-    if (library[songIndex].url) deck.src = library[songIndex].url;
+    deck.src = mediaURL(songIndex);
     if (dj && playing && !session.paused && session.running && !trip.riding &&
         !trip.leaving && trip.subtitleTime < session.time && $('dj').checked) {
       const lines = english ? [
@@ -349,18 +360,21 @@ function createAudio(state) {
     playSong();
   }
   function nextDJ() {
-    switchSong(songIndex + 1);
+    const queue = lists[weather.region];
+    switchSong(queue[(queue.indexOf(songIndex) + 1) % queue.length]);
   }
   function regional(force = false) {
     if (!force && weather.region === lastArea) return;
     if (force) silenceVoice();
     lastArea = weather.region;
-    if (songIndex !== lastArea && !library[songIndex].url) switchSong(lastArea, false);
+    const queue = lists[lastArea];
+    const index = queue[visits[lastArea]++ % queue.length];
+    if (index !== songIndex || force) switchSong(index, false);
   }
   function musicToggle() {
     playing = !playing;
     if (playing) playSong();
-    else stopSong();
+    else deck.pause();
     audioLevels();
     musicLevel();
     saveSettings();

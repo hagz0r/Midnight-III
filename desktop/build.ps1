@@ -80,6 +80,10 @@ function Copy-Game([string] $Folder) {
     foreach ($file in 'assets/fonts', 'assets/textures') {
         Copy-Item -LiteralPath (Join-Path $root $file) -Destination $assets -Recurse
     }
+    $music = New-Item -Path (Join-Path $assets 'music') -ItemType Directory
+    foreach ($index in 0..20) {
+        Copy-Item -LiteralPath (Join-Path $root "assets/music/track-$index.m4a") -Destination $music.FullName
+    }
     $html = Get-Content -LiteralPath (Join-Path $Folder 'PLAY3.html') -Raw
     foreach ($match in [regex]::Matches($html, '(?:src|href)="([^"]+)"')) {
         $file = $match.Groups[1].Value

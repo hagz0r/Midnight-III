@@ -1,7 +1,7 @@
 'use strict';
 
 function createModels({ session, taxi: player }, geometry) {
-  const { unit, cross, sub } = GameMath;
+  const { unit, cross, sub, lerp } = GameMath;
   const { min, max, floor, sin, cos, PI } = Math;
   const { quad, pole, box, label, mesh, data } = geometry;
   const spec = player.handling;
@@ -71,13 +71,63 @@ function createModels({ session, taxi: player }, geometry) {
     }
     pole(hub(0.046), hub(0.051), radius * 0.16, chrome, 31, 0, 12);
   }
+
+  // Cut the lower body around each axle in metres. Only the body gets
+  // scaled by taxiMeshFit, so map the openings back to its modelling space.
+  function wheelWells(rows, normals) {
+    const radius = spec.wheelRadius + 0.08;
+    const stations = rows.map(([z]) => z);
+    for (const axle of [spec.rearAxle, spec.frontAxle]) {
+      for (let i = 0; i <= 16; i++) {
+        stations.push((axle - radius * cos(i * PI / 16)) / fit.depth(axle));
+      }
+      for (const side of [-1, 1]) stations.push((axle + side * (radius + 0.03)) / fit.depth(axle));
+    }
+    stations.sort((a, b) => a - b);
+    const down = [0, -1, 0];
+    const back = (spec.halfTrack - spec.tireHalfWidth - 0.24) / fit.width;
+    const baseline = fit.position(0, 0, 0)[1];
+    for (const side of [-1, 1]) {
+      let prev;
+      const shoulder = side < 0 ? 2 : 8;
+      for (const z of stations) {
+        const j = max(1, rows.findIndex(([end]) => end >= z));
+        const t = (z - rows[j - 1][0]) / (rows[j][0] - rows[j - 1][0]);
+        const [, width, sill, crown] = rows[j].map((v, k) => lerp(rows[j - 1][k], v, t));
+        const normalAt = (index) => normals[j][index].map((v, k) => lerp(normals[j - 1][index][k], v, t));
+        const axle = z < 0 ? spec.rearAxle : spec.frontAxle;
+        const offset = (z * fit.depth(z) - axle) / radius;
+        const arch = Math.abs(offset) <= 1.00001;
+        const rise = Math.sqrt(max(0, 1 - offset * offset));
+        const y = (spec.wheelRadius + 0.12 + rise * (radius - 0.04) - baseline) / fit.vertical;
+        const top = [side * width, crown - 0.126, z];
+        const edge = [side * width, arch ? y + 0.016 * rise : sill + 0.157, z];
+        const lip = arch
+          ? [side * (width + 0.04), y, z - offset * 0.018 / fit.depth(z)]
+          : [side * width * 0.88, sill, z];
+        const liner = [side * back, lip[1], lip[2]];
+        const base = [side * back, sill, lip[2]];
+        const normal = normalAt(shoulder);
+        const face = normalAt(shoulder + side).map((v, k) => lerp(v, normal[k], 0.88 * rise));
+        const bevel = arch ? [side, 0.45 * rise, 0.45 * offset] : normalAt(shoulder + 2 * side);
+        if (prev) {
+          quad(prev.top, top, edge, prev.edge, gold, enamel, null, [prev.normal, normal, face, prev.face]);
+          quad(prev.edge, edge, lip, prev.lip, gold, enamel, null, [prev.face, face, bevel, prev.bevel]);
+          quad(prev.lip, lip, liner, prev.liner, ink, 1, down);
+          if (prev.arch || arch) quad(prev.liner, liner, base, prev.base, ink, 1, [side, 0, 0]);
+          quad(prev.base, base, [0, sill, base[2]], [0, prev.base[1], prev.base[2]], ink, 1, down);
+        }
+        prev = { top, edge, lip, liner, base, normal, face, bevel, arch };
+      }
+    }
+  }
   function bodyTrim(s) {
     const panel = (x, y, z, width, height, length, tint, type) =>
       box(s * x, y, z, width, height, length, tint, type);
-    panel(1.047, 0.839, -0.067, 0.037, 0.036, 2.72, ink, stripe);
-    panel(1.047, 0.807, -0.067, 0.037, 0.012, 2.72, chrome, 2);
-    panel(1.046, 0.438, -0.067, 0.045, 0.043, 2.36, ink, stripe);
-    for (const z of [-1.12, -0.28, 1.12]) panel(1.033, 0.591, z, 0.049, 0.564, 0.012, ink);
+    panel(1.047, 0.839, -0.025, 0.037, 0.036, 2.5, ink, stripe);
+    panel(1.047, 0.807, -0.025, 0.037, 0.012, 2.5, chrome, 2);
+    panel(1.046, 0.438, -0.025, 0.045, 0.043, 2.21, ink, stripe);
+    for (const z of [-1.12, -0.28, 1.08]) panel(1.033, 0.591, z, 0.049, 0.564, 0.012, ink);
     panel(1.055, 0.711, -2.255, 0.044, 0.067, 0.195, red, 5);
     panel(1.045, 0.691, 2.273, 0.044, 0.069, 0.195, gold, 6);
     panel(0.855, 1.331, -0.252, 0.045, 0.542, 0.015, chrome, 2);
@@ -168,8 +218,10 @@ function createModels({ session, taxi: player }, geometry) {
           ),
         ),
       );
+      const cut = hero && !interior && rows === body ? 2 : 0;
+      if (cut) wheelWells(rows, normals);
       for (let j = 1; j < R.length; j++)
-        for (let i = 0; i < 10; i++) {
+        for (let i = cut; i < 10 - cut; i++) {
           let a = R[j - 1],
             b = R[j],
             u = normals[j - 1],
@@ -216,7 +268,7 @@ function createModels({ session, taxi: player }, geometry) {
       const mirror = hero ? spec.width / (2 * fit.width) - mirrorExtent : 1.061;
       if (hero) pole([s * 0.91, 1.04, 0.82], [s * mirror, 1.12, 0.835], 0.031, ink);
       box(s * mirror, 1.134, 0.835, 0.195, 0.161, 0.095, nickel, 2, s * 0.26);
-      box(s * 1.052, 0.272, 0, 0.076, 0.074, 2.47, nickel, 2);
+      box(s * 1.052, 0.272, 0, 0.076, 0.074, hero ? 2.23 : 2.47, nickel, 2);
       const radius = hero ? spec.wheelRadius : 0.406;
       const track = hero ? spec.halfTrack : 0.972;
       const halfWidth = hero ? spec.tireHalfWidth : 0.112;
@@ -227,7 +279,8 @@ function createModels({ session, taxi: player }, geometry) {
         const rim = hero ? 31 : 2;
         const segments = hero ? 32 : 18;
         pole(hub(-2 * halfWidth), hub(0), radius, ink, tire, radius, segments);
-        pole(hub(0), hub(0.003), radius, ink, tire, 0, segments);
+        if (hero) pole(hub(-2 * halfWidth), hub(-2 * halfWidth - 0.003), radius, ink, tire, 0, segments);
+        pole(hub(0), hub(0.003), radius, hero ? black : ink, tire, 0, segments);
         pole(hub(0.007), hub(0.017), radius * (0.275 / 0.406), nickel, rim, 0, 18);
         pole(hub(0.025), hub(0.046), radius * (0.158 / 0.406), metal, rim, 0, 12);
         if (hero) wheelTrim(hub, radius);

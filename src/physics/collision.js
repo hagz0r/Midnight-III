@@ -263,28 +263,27 @@ const VehicleCollision = (() => {
           continue;
         }
         hit = resolve(body, sample, dent, pass > 0);
-        // A grazing pair can be separating in relative velocity while each
-        // swept hull still meets the other's old position. Advance to the
-        // tangent of the contact instead of pinning both cars on that frame.
-        if (!hit && !clear && sample.groups.length === 1 && sample.groups[0].obstacle?.vehicle) {
-          const points = sample.groups[0].points;
-          const { normal, depth } = points.reduce((a, b) => a.depth > b.depth ? a : b);
-          if (depth < 0.1 && abs(normal[2]) < 0.3) {
-            const tangent = {
-              ...pose,
-              x: pose.x + normal[0] * (depth * 1.15 + 0.002),
-              z: pose.z + normal[1] * (depth * 1.15 + 0.002),
-            };
-            if (!contacts(car, tangent, obstacles, roadAt).groups.length) return tangent;
-          }
-        }
-        // The second body can still be waiting for its own step. Stop at
-        // the last clear pose if the pair has already separated in velocity.
         if (
           (!hit || pass === collisionPasses - 1) &&
           sample.groups.some((group) => group.obstacle?.vehicle)
         ) {
           if (clear) return clear;
+          // Both cars sweep against the other's old position. Even on the
+          // final pass a sideswipe can still produce a tiny closing impulse.
+          if (sample.groups.length === 1) {
+            const { points } = sample.groups[0];
+            const { normal, depth } = points.reduce((a, b) => a.depth > b.depth ? a : b);
+            const grazing = abs(dot(normal, body.forward)) < 0.3;
+            if (depth < 0.1 && abs(normal[2]) < 0.3 && (!hit || grazing)) {
+              const distance = depth * 1.15 + 0.002;
+              const tangent = {
+                ...pose,
+                x: pose.x + normal[0] * distance,
+                z: pose.z + normal[1] * distance,
+              };
+              if (!contacts(car, tangent, obstacles, roadAt).groups.length) return tangent;
+            }
+          }
           const start = predict(0);
           if (!contacts(car, start, obstacles, roadAt).groups.length) return start;
         }

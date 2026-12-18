@@ -32,7 +32,7 @@ function createDriving(
   cityTiles,
   stunts,
 ) {
-  const { exp, max, min } = Math;
+  const { exp, max, min, sin } = Math;
   const { lerp } = GameMath;
   const { playFX } = audio;
   const { arch, incline, localZ } = Roads;
@@ -95,7 +95,13 @@ function createDriving(
   }
 
   function roadAt(x, z) {
-    return Roads.sample(x, z, taxi.viaduct, session.practice);
+    const sample = Roads.sample(x, z, taxi.viaduct, session.practice);
+    if (session.arcade && !session.practice && taxi.viaduct === null) {
+      // Sample the same shallow undulations at each contact in physics and rendering.
+      const roughness = sample.material === 'PAVEMENT' ? 0.012 : 0.006;
+      sample.height += roughness * (sin(0.23 * x + 0.13 * z) + 0.55 * sin(0.41 * z - 0.34 * x));
+    }
+    return sample;
   }
 
   function drive(dt, until, time) {

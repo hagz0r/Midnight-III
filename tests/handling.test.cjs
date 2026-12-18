@@ -739,6 +739,17 @@ test('a rear-end impact transfers lane momentum without lifting the player onto 
   assert.equal(VehicleCollision.overlaps(car, other), false);
 });
 
+test('a shallow sideswipe allows forward progress without interlocking the cars', () => {
+  const car = createVehicle();
+  car.speed = 11;
+  const other = { x: -2.12, z: 4.6, r: 0, v: 10, id: 2 };
+  assert.equal(VehicleCollision.overlaps(car, other), false);
+  collide(car, VehicleHull.traffic(other));
+  assert.ok(car.z > 0.1 && car.speed > 10);
+  assert.ok(Math.abs(car.x) < 0.02);
+  assert.equal(VehicleCollision.overlaps(car, other), false);
+});
+
 test('a head-on impact preserves backwards velocity but stops forward route progress', () => {
   const car = createVehicle();
   car.speed = 25;

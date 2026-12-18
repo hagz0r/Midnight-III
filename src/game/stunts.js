@@ -7,7 +7,7 @@ function createStunts({ taxi, session, trip, trafficState, bonus, career, sunris
   const fields = [
     'x', 'z', 'yaw', 'heading', 'speed', 'yawRate', 'pitchCar', 'pitchV', 'lean', 'leanV',
     'spring', 'heaveV', 'elevation', 'viaduct', 'branch', 'deckSlope', 'curbLevel', 'steer',
-    'steerAngle', 'gear', 'engineRPM', 'revs', 'driveLoad', 'airHeight', 'sliding', 'brake',
+    'steerAngle', 'gear', 'engineRPM', 'revs', 'driveLoad', 'airHeight', 'sliding', 'brake', 'rearLock',
   ];
   const tape = Array.from({ length: capacity }, () => ({}));
   let head = 0;

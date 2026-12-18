@@ -89,7 +89,7 @@ const ArtProfiles = (() => {
   function create(reducedMotion = false) {
     return {
       profiles: ids.map((_, i) => defaults(i)),
-      options: { quality: 'auto', reducedMotion, blood: false, blink: true, blur: true, strongShake: true },
+      options: { quality: 'auto', reducedMotion, blood: false, blink: true, blur: true, strongShake: false },
       preview: null,
     };
   }

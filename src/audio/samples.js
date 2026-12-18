@@ -92,34 +92,15 @@ function createSampleBank(ac) {
     return exp(-5 * t) * sin(phase) + exp(-11 * t) * 0.24 * sin(2.01 * phase);
   });
 
-  // One-shot kit, with a swept drum skin and separate stick/noise transients.
+  // Heartbeat during the sunrise countdown.
   make('kick', 0.51, (t) =>
     exp(-9 * t) * sin(TAU * (48 * t - 1.67 * exp(-55 * t))) + 0.24 * noise() * exp(-230 * t));
-  let snare = 0;
-  make('snare', 0.43, (t) => {
-    const wire = noise();
-    snare += 0.32 * (wire - snare);
-    const head = sin(TAU * 182 * t) + 0.4 * sin(TAU * 334 * t);
-    return exp(-24 * t) * head + 1.35 * (wire - snare) * exp(-13 * t);
-  });
-  let hat = 0;
-  make('hat', 0.24, (t) => {
-    const metal = noise() + 0.26 * sin(TAU * 6512 * t);
-    const edge = metal - hat;
-    hat = metal;
-    return edge * exp(-16 * t);
-  });
 
-  // An FM tuner losing lock, then a short glassy C5 for the new signal.
+  // An FM tuner losing lock.
   make('dive', 0.48, (t) => {
     const sweep = TAU * (82 * t - 39 * exp(-18 * t));
     const hiss = noise() * (0.48 + 0.41 * sin(TAU * 17 * t));
     return exp(-6 * t) * (sin(sweep) + 0.42 * sin(0.5 * sweep) + hiss);
-  });
-  make('phase', 0.44, (t) => {
-    const phase = TAU * 523.25 * t;
-    const shimmer = 1.6 * exp(-34 * t) * sin(2 * phase);
-    return exp(-10 * t) * (sin(phase + shimmer) + 0.34 * sin(2.007 * phase));
   });
   return bank;
 }

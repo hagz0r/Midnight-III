@@ -11,18 +11,39 @@ const mime = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.woff2': 'font/woff2',
+  '.m4a': 'audio/mp4',
 };
 const policy = [
   "default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'",
-  "img-src 'self' data:", 'media-src blob:', "frame-ancestors 'none'", "base-uri 'none'",
+  "img-src 'self' data:", "media-src 'self' blob:", "frame-ancestors 'none'", "base-uri 'none'",
 ].join('; ');
 
 app.setName(productName);
 app.setAppUserModelId('MidnightIII.Game');
 // A stable, secure origin keeps IndexedDB and localStorage across portable folder moves.
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'midnight', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  { scheme: 'midnight', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ]);
+
+// Chromium can seek to the MP4 index at the end of a track before decoding it.
+function radioResource(track, range, headers) {
+  const size = track.length;
+  headers['Accept-Ranges'] = 'bytes';
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+  if (!match || (!match[1] && !match[2])) {
+    headers['Content-Length'] = size;
+    return new Response(track, { headers });
+  }
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  const end = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+  if (start > end) {
+    headers['Content-Range'] = 'bytes */' + size;
+    return new Response(null, { status: 416, headers });
+  }
+  headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + size;
+  headers['Content-Length'] = end - start + 1;
+  return new Response(track.subarray(start, end + 1), { status: 206, headers });
+}
 
 async function localResource(request) {
   const { host, pathname } = new URL(request.url);
@@ -31,9 +52,9 @@ async function localResource(request) {
   if (host !== 'game' || !allowed || pathname.includes('..') || !type) return new Response(null, { status: 404 });
   try {
     const data = await readFile(path.join(__dirname, pathname));
-    return new Response(data, {
-      headers: { 'Content-Type': type, 'Content-Security-Policy': policy, 'X-Content-Type-Options': 'nosniff' },
-    });
+    const headers = { 'Content-Type': type, 'Content-Security-Policy': policy, 'X-Content-Type-Options': 'nosniff' };
+    if (type === 'audio/mp4') return radioResource(data, request.headers.get('range'), headers);
+    return new Response(data, { headers });
   } catch {
     return new Response(null, { status: 404 });
   }

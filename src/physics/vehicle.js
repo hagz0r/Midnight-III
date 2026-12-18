@@ -56,7 +56,7 @@ const VehiclePhysics = (() => {
     car.speed = car.yawRate = car.acceleration = car.lateralAcceleration = 0;
     car.friction = null;
     car.heading = car.yaw;
-    car.sliding = car.tireSlip = car.wheelSpin = 0;
+    car.sliding = car.tireSlip = car.wheelSpin = car.rearLock = 0;
     car.boost = car.throttle = car.pedal = 0;
     car.brake = 1;
     car.steer = car.steerAngle = 0;
@@ -429,13 +429,18 @@ const VehiclePhysics = (() => {
     sandResistance(car, body, ticks);
     VehicleBody.gravityAndDrag(body, ticks);
     car.friction = null;
-    Suspension.support(car, body, surface, ticks);
+    Suspension.support(car, body, surface, ticks, input.arcade);
     const forward = dot(body.move, body.forward);
     if (input.gearChange && !brake) gearChange(car, body, forward);
     const driven = car.wheels.some((w) => w.driven && w.count > 0);
     const thrust = Transmission.drive(car, forward, car.pedal, input.nitro, driven, ticks);
     const traction = (spec.traction / 250) * 0.25;
-    if (!car.npc) steering(car, body, forward, traction, input.handbrake);
+    car.tireSlip = 0;
+    if (input.arcade) StreetDrive.apply(car, body, input, dt);
+    else {
+      car.rearLock = 0;
+      if (!car.npc) steering(car, body, forward, traction, input.handbrake);
+    }
     const motion = {
       ticks,
       brake,
@@ -445,12 +450,11 @@ const VehiclePhysics = (() => {
       sin: sin(car.steerAngle),
       cos: cos(car.steerAngle),
     };
-    car.tireSlip = 0;
     if (car.airHeight) {
       // The hydraulic rams level the chassis in flight. Momentum still carries it
       // over the road and the collision solver still sees the entire vehicle.
       const pitchRate = (car.heaveV * 0.012 - car.pitchCar) * 6;
-      const rollRate = (-0.19 * input.turn - car.lean) * 6;
+      const rollRate = (-0.19 * (input.turn || 0) - car.lean) * 6;
       body.spin[0] = (cos(car.yaw) * pitchRate - sin(car.yaw) * rollRate) / frequency;
       body.spin[1] = (-sin(car.yaw) * pitchRate - cos(car.yaw) * rollRate) / frequency;
       body.spin[2] *= 0.77;
@@ -463,8 +467,9 @@ const VehiclePhysics = (() => {
         wheel.state = 'air';
         wheel.slip = 0;
       }
-    } else if (input.arcade) StreetDrive.apply(car, body, input, dt);
-    else for (const wheel of car.wheels) tire(car, body, wheel, motion);
+    } else if (!input.arcade) {
+      for (const wheel of car.wheels) tire(car, body, wheel, motion);
+    }
     if (
       !car.pedal &&
       body.move.every((v) => abs(v) < 0.005) &&

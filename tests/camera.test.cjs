@@ -131,9 +131,10 @@ test('chase follows the travelled arc, settles on exit and resets after teleport
   assert.equal(corner(60, 1, 3), 0);
 });
 
-test('contact normals drive direction, severity, blink timing and cooldown', () => {
+test('strong shake uses contact direction, severity, blink timing and cooldown', () => {
   function peak(speed, x, z) {
     const sim = simulation();
+    sim.art.options.strongShake = true;
     sim.dent(speed, x, z);
     sim.step(0);
     sim.step(0.067);
@@ -183,7 +184,7 @@ test('a head-on crash and glancing contacts reach the camera through the driving
       assert.equal(Math.sign(taxi.leanV), -side);
       assert.ok(taxi.speed > 20);
     } else {
-      assert.ok(sim.camera.surge > 0.4 && sim.camera.blink > 0.75);
+      assert.ok(sim.camera.surge > 0.1 && sim.camera.surge < 0.25 && sim.camera.blink > 0.75);
       assert.ok(taxi.pitchV < 0);
       assert.ok(Math.abs(taxi.speed) < 1);
       driving.update(1 / 25);
@@ -205,12 +206,37 @@ test('reduced motion limits speed effects and removes shake and blink independen
   assert.equal(Math.abs(camera.lift), 0);
   assert.ok(camera.tunnel <= 0.15 && camera.fov < 0.05 && Math.abs(camera.roll) < 0.01);
   art.options.reducedMotion = false;
+  art.options.strongShake = true;
   art.options.blink = false;
   advance(0.7);
   dent(24, 1, 0);
   advance(0.1);
   assert.equal(camera.blink, 0);
   assert.ok(Math.abs(camera.roll) > 0.08);
+});
+
+test('a steady road keeps the horizon stable, including saved strong-shake profiles', () => {
+  for (const mode of [0, 1, 2, 3]) {
+    const { art, camera, taxi, step, advance } = simulation();
+    assert.equal(art.options.strongShake, false);
+    camera.mode = mode;
+    taxi.speed = taxi.handling.speedLimit;
+    taxi.engineRPM = 6400;
+    taxi.curbLevel = 1;
+    for (const strong of [false, true]) {
+      art.options.strongShake = strong;
+      advance(2);
+      let previous;
+      for (let frame = 0; frame < 120; frame++) {
+        taxi.pitchCar = 0.025 * Math.sin(frame * 1.2);
+        step(1 / 60);
+        const { pitch, zoom } = context.cameraView(camera, taxi, 1, 0, 16 / 9);
+        const horizon = 540 * Math.tan(pitch) * zoom;
+        if (previous !== undefined) assert.ok(Math.abs(horizon - previous) < 1);
+        previous = horizon;
+      }
+    }
+  }
 });
 
 test('each district reaches its own profile in 1.5 s, including interrupted transitions', () => {

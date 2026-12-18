@@ -108,19 +108,28 @@ const Suspension = (() => {
     }
   }
 
-  function spring(body, wheel, ticks) {
+  function spring(body, wheel, ticks, arcade) {
     const spec = body.spec;
-    const stress = wheel.compression * wheel.bias * spec.springForce;
+    let compression = wheel.compression;
+    if (arcade) {
+      // Softer around ride height, progressive near the bump stop. Keep the same static sag.
+      const deflection = compression - wheel.rest;
+      const travel = clamp(Math.abs(deflection) / wheel.rest);
+      compression -= 0.32 * deflection * (1 - travel);
+      compression += 2.4 * max(0, compression - 0.55) ** 2;
+    }
+    const stress = compression * wheel.bias * spec.springForce;
     wheel.load = min(2, 8 * stress);
     wheel.count = wheel.compression > 0 ? 4 : max(0, wheel.count - ticks);
     wheel.support = stress * spec.mass * 0.016 * ticks;
     if (wheel.compression) apply(body, wheel.point, scale(wheel.normal, wheel.support));
   }
 
-  function damp(body, wheel, ticks) {
+  function damp(body, wheel, ticks, arcade) {
     const { normal } = wheel;
     const speed = dot(speedAt(body, wheel.point), normal);
-    const damping = clamp(ticks * body.spec.damping, -dampingLimitInFrame, dampingLimitInFrame);
+    const response = arcade ? (wheel.normalSpeed < 0 ? 0.66 : 1.14) : 1;
+    const damping = clamp(ticks * body.spec.damping * response, -dampingLimitInFrame, dampingLimitInFrame);
     const target = wheel.normalSpeed * damping;
     // Previous dampers may already have removed part or all of this wheel's speed.
     const delta = clamp(target, min(0, speed), max(0, speed));
@@ -129,15 +138,15 @@ const Suspension = (() => {
     apply(body, wheel.point, scale(normal, -impulse));
   }
 
-  function support(car, body, surface, ticks) {
+  function support(car, body, surface, ticks, arcade = false) {
     trace(car, body, surface.roadAt, surface.grade, surface, ticks);
     const { wheels } = car;
     // The shader indexes wheels by axle. The original suspension iterates by side.
     const order = [wheels[0], wheels[2], wheels[1], wheels[3]];
-    for (const wheel of order) spring(body, wheel, ticks);
+    for (const wheel of order) spring(body, wheel, ticks, arcade);
     for (const wheel of order) wheel.normalSpeed = dot(speedAt(body, wheel.point), wheel.normal);
     for (const wheel of order) {
-      if (wheel.compression) damp(body, wheel, ticks);
+      if (wheel.compression) damp(body, wheel, ticks, arcade);
     }
 
     // Snapshot every contact before the first tyre changes the body's velocity.

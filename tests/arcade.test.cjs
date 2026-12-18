@@ -57,6 +57,62 @@ test('arcade steering releases a handbrake drift without rolling over and pays o
   assert.equal(events.filter((e) => e.type === 'drift').length, 1);
 });
 
+test('grip, entry speed and countersteering change the slide without snapping the velocity vector', () => {
+  function slide(speed, rain, exit) {
+    const { taxi, step } = drive('stock', rain);
+    taxi.speed = speed;
+    step(6, 'WD');
+    step(8, 'WD ');
+    const entry = taxi.yaw - taxi.heading;
+    let peak = entry;
+    for (let frame = 0; frame < 12; frame++) {
+      const heading = taxi.heading;
+      step(1, exit);
+      peak = Math.max(peak, taxi.yaw - taxi.heading);
+      const lateral = taxi.speed * Math.sin(taxi.heading - heading) / 0.04;
+      assert.ok(Math.abs(lateral) < 30);
+    }
+    return { entry, peak, end: taxi.yaw - taxi.heading };
+  }
+  const dry = slide(25, 0, 'W');
+  assert.ok(dry.peak > dry.entry + 0.05);
+  assert.ok(slide(25, 1, 'W').peak > dry.peak);
+  assert.ok(slide(15, 0, 'W').peak < dry.peak);
+  assert.ok(slide(25, 0, '').end > dry.end);
+  assert.ok(slide(25, 0, 'WA').end < dry.end * 0.5);
+});
+
+test('fully steered tyres roll quietly at parking speed in both directions', () => {
+  for (const speed of [-4, 4]) {
+    const { taxi, session, step } = drive();
+    taxi.speed = speed;
+    session.pad = speed < 0 ? { brake: 0.08 } : { gas: 0.06 };
+    step(36, 'D');
+    assert.ok(taxi.yaw * speed > 0);
+    assert.ok(taxi.tireSlip < 0.02);
+    assert.equal(taxi.sliding, 0);
+  }
+});
+
+test('load transfers between wheels and a turning landing settles back onto all four', () => {
+  const { taxi, step, stunts, events } = drive();
+  taxi.speed = 120 / 3.6;
+  step(8, 'WD ');
+  const [left, right] = taxi.wheels;
+  assert.ok(left.compression > right.compression && taxi.lean > 0.025);
+  stunts.jumpRequest();
+  step(16, 'WD');
+  assert.ok(taxi.airHeight > 2 && taxi.rearLock < 0.01);
+  for (let i = 0; i < 84; i++) {
+    step(1, 'WD');
+    assert.ok(Math.abs(taxi.lean) < 0.25);
+  }
+  assert.equal(events.filter((e) => e.type === 'landing').length, 1);
+  step(50);
+  assert.ok(taxi.wheels.every((wheel) => wheel.compression > 0));
+  assert.ok(Math.abs(taxi.lean) < 0.01);
+});
+
 test('wet tyres increase stopping distance and regenerative braking needs the installed kit', () => {
   function stop(rain, kit) {
     const { step, taxi } = drive(kit, rain);

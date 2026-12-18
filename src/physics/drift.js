@@ -25,8 +25,10 @@ function createDriftScore() {
       return 0;
     }
 
-    if (car.speed >= 8 && angle >= minimumAngle && car.yawRate * Math.sign(slip) > 0.13) {
-      const side = Math.sign(slip);
+    // Countersteering can arrest yaw while the rear tyres are still sliding.
+    const side = Math.sign(slip);
+    const holding = direction === side && car.sliding > 0.15;
+    if (car.speed >= 8 && angle >= minimumAngle && (car.yawRate * side > 0.13 || holding)) {
       if (direction && direction !== side && duration >= 0.25) {
         multiplier = Math.min(5, multiplier + 1);
       }

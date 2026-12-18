@@ -122,13 +122,13 @@ const VehicleSurfaces = (() => {
       const [j] = info(b);
       return i >= j ? matrix[i][j] : matrix[j][i];
     }
-    function wheelGrip(car, wheel) {
+    function wheelGrip(car, wheel, offRoad = car.handling.offRoadAbility2) {
       const { material, rain } = wheel;
       let grip = limit('WHEELBASE', material);
       if (car.npc) return grip;
       const [group, wet] = info(material);
       grip *= (1 + (rain * wet) / 100) * wheel.load;
-      if (group > 2 && car.handling.offRoadAbility2) grip *= 1.4;
+      if (group > 2 && offRoad) grip *= 1.4;
       return grip;
     }
     return { limit, wheelGrip, isSand: (id) => info(id)[0] === 4 };

@@ -22,7 +22,6 @@ function translateInterface() {
     'Пауза и управление · Esc': 'Pause and controls · Esc',
     'Пауза и управление': 'Pause and controls',
     'Музыка · F': 'Radio · F',
-    'Второй сигнал': 'Second Signal',
     'Прыжок': 'Jump',
     'Отмотка': 'Rewind',
     'КМ/Ч': 'KM/H',
@@ -126,8 +125,8 @@ function translateInterface() {
     'Q E · мышь': 'Q E · Mouse',
     'Радио / трек / весь звук': 'Radio / track / mute',
     'Скрыть интерфейс': 'Hide HUD',
-    'Для дрифта разгонись до 65 км/ч, поверни и ненадолго зажми ручник. Выровняй такси на газу. Перекладки умножают очки.':
-       'To drift, reach 65 km/h, steer and tap the handbrake. Straighten up on the throttle to bank your score. Switch sides mid-drift to build a multiplier.',
+    'Для дрифта набери 65–90 км/ч, начни поворот и коротко нажми ручник. Чтобы подержать занос, приотпусти газ. Для выхода поверни руль в сторону заноса и добавь газ. Перекладки умножают очки.':
+       'At 65–90 km/h, turn in and tap the handbrake. Ease off the throttle to hold the slide. Countersteer and accelerate to straighten up. Link opposite turns to build a multiplier.',
     'За обгоны, заносы и мягкие посадки получаешь нитро. Перепрыгни машину и приземлись на колёса, чтобы заработать $10.':
        'Overtakes, drifts and soft landings refill nitro. Jump over a car and land on your wheels to earn $10.',
     'Заполни FLOW чистой ездой и трюками. На 12 секунд откроется «Фантом». Держи нитро, чтобы пройти сквозь машины. За каждую получишь от $3 до $9. В гонке «Фантом» отключён.':
