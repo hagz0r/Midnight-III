@@ -1,6 +1,6 @@
 'use strict';
 
-function createGameMenu({ session, camera, career, trip, weather, bonus, sunrise }, audio) {
+function createGameMenu({ session, camera, career, trip, weather, bonus, sunrise, taxi }, audio, stunts) {
   const tabs = Array.from(document.querySelectorAll('[data-tab]'));
   const paints = [];
   const earnedAtLaunch = career.earned;
@@ -82,12 +82,19 @@ function createGameMenu({ session, camera, career, trip, weather, bonus, sunrise
     $('equipment').focus();
   };
 
+  $('repair').onclick = () => {
+    stunts.repair();
+    $('repair').hidden = true;
+    paints[selection].focus();
+  };
+
   function garage(enabled) {
     if (enabled === camera.showcase) return;
     if (enabled) {
       previousView = { mode: camera.mode, mirrorOn: camera.mirrorOn };
       camera.mode = 0;
       camera.mirrorOn = false;
+      $('repair').hidden = session.rewinding || !taxi.dents.some(Boolean);
       showPaint(career.paint);
       $('equipment').value = career.kit;
       showKit();

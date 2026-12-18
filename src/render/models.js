@@ -1,5 +1,20 @@
 'use strict';
 
+// Physical glass plane shared by cabin geometry, rain and wiper sweep.
+function windscreen(spec) {
+  const fit = taxiMeshFit(spec);
+  const foot = fit.position(0, 1.097, 1.09);
+  const top = fit.position(0, 1.685, 0.506);
+  const height = GameMath.sub(top, foot);
+  return {
+    foot, height,
+    length: Math.hypot(...height),
+    pivots: [-0.73, 0.047],
+    inner: 0.115,
+    outer: 0.744,
+  };
+}
+
 function createModels({ session, taxi: player }, geometry) {
   const { unit, cross, sub, lerp } = GameMath;
   const { min, max, floor, sin, cos, PI } = Math;
@@ -7,13 +22,14 @@ function createModels({ session, taxi: player }, geometry) {
   const spec = player.handling;
   const fit = taxiMeshFit(spec);
   const driver = spec.driverSeat[0] / fit.width;
-  const steeringHub = fit.position(driver, 1.04, 0.45);
+  const steeringHeight = 1.001;
+  const steeringHub = fit.position(driver, steeringHeight, 0.45);
   const gaugeCenter = fit.position(driver, 1.174, 0.8);
   const gaugeSpacing = 0.106 * fit.width;
   function taxiMesh() {
     const buf = data();
     for (let i = 0; i < buf.length; i += 12) {
-      if (buf[i + 11] === 30 || buf[i + 11] === 31) continue;
+      if (buf[i + 11] === 30 || buf[i + 11] === 31 || buf[i + 11] === 45) continue;
       const z = buf[i + 2];
       [buf[i], buf[i + 1], buf[i + 2]] = fit.position(buf[i], buf[i + 1], z);
       [buf[i + 3], buf[i + 4], buf[i + 5]] = unit([
@@ -154,42 +170,86 @@ function createModels({ session, taxi: player }, geometry) {
     pole([0.727, 1.076, -2.061], [0.759, 1.832, -2.242], 0.011, nickel, 2, 0.006);
     numberPlate();
   }
+  function wipers() {
+    const { foot, pivots, inner, outer } = windscreen(spec);
+    for (const x of pivots) {
+      // Vertices encode radius and offset about the arm pivot in metres.
+      function strip(start, end, lower, upper, tint) {
+        for (const [radius, offset] of [[start, lower], [end, lower], [end, upper], [start, upper]]) {
+          geometry.vertex(x, foot[1], foot[2], 0, 0, -1, ...tint, radius, offset, 45);
+        }
+      }
+      strip(0, 0.44, -0.017, -0.007, black);
+      strip(0.387, 0.463, -0.021, 0.008, metal);
+      strip(inner, outer, -0.0065, 0.003, ink);
+      strip(inner + 0.01, outer - 0.01, 0.003, 0.005, metal);
+    }
+  }
   function dashboard() {
+    wipers();
+    // The cockpit camera can turn all the way around with the mouse.
+    // Line the painted body shell and frame the side and rear windows.
+    const walnut = [0.26, 0.112, 0.063];
+    box(0, 1.078, -0.56, 1.89, 0.102, 2.18, ink);
+    box(0, 1.813, -0.47, 1.82, 0.108, 1.64, ink);
+    box(0, 1.125, -1.285, 1.785, 0.131, 0.262, black);
+    box(0, 1.128, -1.54, 1.858, 0.018, 0.046, nickel, 2);
     box(0, 1.035, 0.79, 1.94, 0.188, 0.62, ink);
     box(0, 1.132, 0.91, 1.86, 0.014, 0.024, nickel, 2);
     box(0, 1.802, 0.428, 1.93, 0.132, 0.28, ink);
     box(0, 1.731, 0.543, 1.93, 0.016, 0.049, metal, 2);
-    box(driver, 1.166, 0.879, 0.511, 0.239, 0.152, black);
-    box(driver, 1.29, 0.842, 0.529, 0.018, 0.239, metal, 2);
+    box(driver, 1.166, 0.873, 0.515, 0.239, 0.191, black);
+    box(driver, 1.29, 0.842, 0.529, 0.018, 0.239, black);
+    box(driver, 1.282, 0.721, 0.532, 0.006, 0.009, metal, 2);
+    box(0, 1.071, 0.469, 1.84, 0.043, 0.017, walnut);
+    box(0, 1.045, 0.469, 1.84, 0.004, 0.018, nickel, 2);
     for (const side of [-1, 1]) {
+      box(side * 0.922, 1.144, -0.256, 0.114, 0.074, 2.747, black);
+      box(side * 0.861, 1.122, -0.515, 0.017, 0.031, 2.224, walnut);
+      box(side * 0.854, 1.14, -0.515, 0.012, 0.006, 2.225, nickel, 2);
+      box(side * 0.858, 1.779, -0.38, 0.107, 0.107, 1.823, ink);
+      pole([side * 0.911, 1.14, -0.28], [side * 0.833, 1.754, -0.28], 0.052, ink);
+      pole([side * 0.912, 1.097, -1.593], [side * 0.823, 1.76, -1.157], 0.108, ink);
+      box(side * 0.49, 1.213, -1.296, 0.334, 0.149, 0.168, black);
       pole([side * 0.95, 1.05, 1.13], [side * 0.831, 1.769, 0.426], 0.047, ink);
       pole([side * 0.907, 1.05, 1.13], [side * 0.788, 1.769, 0.426], 0.013, nickel, 2);
-      box(side * 1.136, 1.16, 0.75, 0.217, 0.161, 0.085, metal, 2, side * 0.28);
-      box(side * 1.122, 1.16, 0.699, 0.186, 0.129, 0.023, glass, 3, side * 0.28);
-      pole([side * 0.94, 1.074, 0.758], [side * 1.136, 1.161, 0.75], 0.028, ink);
+      box(side * 1.136, 1.312, 0.75, 0.217, 0.161, 0.085, metal, 2, side * 0.28);
+      box(side * 1.122, 1.312, 0.699, 0.186, 0.129, 0.023, glass, 3, side * 0.28);
+      // The left and right thirds of the rear camera feed the wing mirrors.
+      for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+        const offset = (u - 0.5) * 0.177;
+        const x = side * 1.118 + offset * cos(0.28);
+        const z = 0.684 - side * offset * sin(0.28);
+        const textureX = (side < 0 ? 0.01 : 0.69) + u * 0.30;
+        geometry.vertex(x, 1.312 + (v - 0.5) * 0.118, z, 0, 0, -1, ...glass, textureX, v, 47);
+      }
+      pole([side * 0.94, 1.074, 0.758], [side * 1.136, 1.31, 0.75], 0.028, ink);
       pole([side * 0.687, 0.982, 2.35], [side * 0.755, 1.066, 1.17], 0.012, chrome, 2);
 
       const x = driver + side * 0.106;
       const dial = (z) => [x, 1.174, z];
       pole(dial(0.82), dial(0.764), 0.107, nickel, 2, 0.099, 36);
       pole(dial(0.764), dial(0.761), 0.098, ink, 1, 0, 36);
-      const tint = side < 0 ? [0.514, 0.941, 0.869] : [1, 0.706, 0.349];
-      for (let i = 0; i <= 32; i++) {
-        const a = i * 0.132 - 2.112;
-        const marker = (r) => [x + sin(a) * r, 1.174 + cos(a) * r, 0.753];
-        const major = i % 4 === 0;
-        pole(marker(0.088), marker(major ? 0.061 : 0.079), major ? 0.0039 : 0.002, i > 26 ? red : tint, 4);
+      for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+        const textureX = ((side < 0 ? 0 : 1) + u) * 0.5;
+        geometry.vertex(x + (u - 0.5) * 0.196, 1.174 + (v - 0.5) * 0.196, 0.758,
+          0, 0, -1, 1, 1, 1, textureX, 1 - v, 46);
       }
       pole(dial(0.744), [x, 1.267, 0.744], 0.0048, red, side < 0 ? 41 : 42, 0.0014);
       pole(dial(0.741), dial(0.733), 0.013, nickel, 2, 0, 12);
     }
     // Taximeter glass. The fare is supplied per frame, the panel is static.
-    box(0.03, 1.207, 0.834, 0.378, 0.151, 0.125, metal, 2);
-    box(0.03, 1.207, 0.768, 0.354, 0.124, 0.02, black);
+    box(-0.027, 1.207, 1.014, 0.301, 0.143, 0.123, metal, 2);
+    box(-0.027, 1.207, 0.948, 0.282, 0.122, 0.02, black);
     for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]])
-      geometry.vertex(-0.109 + u * 0.277, 1.171 + v * 0.077, 0.754, 0, 0, -1, 1, 1, 1, u, v, 43);
-    for (const x of [-0.133, 0.193]) box(x, 1.205, 0.752, 0.013, 0.079, 0.014, gold, 4);
-    for (let i = 0; i < 6; i++) box(0.029, 1.129 + i * 0.003, 0.676 + i * 0.023, 0.361, 0.009, 0.01, metal);
+      geometry.vertex(-0.134 + u * 0.214, 1.171 + v * 0.077, 0.934, 0, 0, -1, 1, 1, 1, u, v, 43);
+    for (const x of [-0.152, 0.098]) box(x, 1.205, 0.932, 0.01, 0.079, 0.014, gold, 4);
+    for (let i = 0; i < 6; i++) box(-0.027, 1.129 + i * 0.003, 0.856 + i * 0.023, 0.281, 0.009, 0.01, metal);
+    for (const x of [driver - 0.304, 0.154]) {
+      box(x, 1.19, 0.818, 0.093, 0.138, 0.107, black);
+      box(x, 1.19, 0.762, 0.074, 0.118, 0.01, ink);
+      for (let i = -3; i <= 3; i++) box(x, 1.19 + i * 0.015, 0.753, 0.064, 0.005, 0.02, metal);
+    }
   }
   function auto(paint, taxi = true, hero = false, interior = false) {
     const { body, roof, cap } = Coachwork;
@@ -241,14 +301,14 @@ function createModels({ session, taxi: player }, geometry) {
       dashboard();
       const rim = (angle) => [
         driver + sin(angle) * 0.218,
-        1.04 + Math.cos(angle) * 0.21,
+        steeringHeight + Math.cos(angle) * 0.21,
         0.45 + Math.cos(angle) * 0.045,
       ];
       for (let i = 0; i < 32; i++) {
         const band = i === 0 || i === 31;
         pole(rim((i * PI) / 16), rim(((i + 1) * PI) / 16), 0.017, band ? gold : black, 29);
       }
-      const hub = [driver, 1.04, 0.45];
+      const hub = [driver, steeringHeight, 0.45];
       for (const angle of [-1.34, 1.34, PI]) pole(hub, rim(angle), 0.021, metal, 29);
       box(...hub, 0.133, 0.085, 0.067, black, 29);
       return taxiMesh();
@@ -340,22 +400,25 @@ function createModels({ session, taxi: player }, geometry) {
       auto([0.43, 0.093, 0.041], false),
       auto([0.743, 0.696, 0.557], false),
     ];
-  function person(coat, wave, phase, hat, id = -1) {
+  function person(coat, wave, phase, hat, id = -1, outfit = '') {
     let skin = [0.672, 0.443, 0.329],
       boots = [0.103, 0.098, 0.086];
     for (let n of [-1, 1]) {
+      const stride = wave || phase == null ? 0 : max(0, n * cos(phase));
       let d = (wave ? 0.072 : sin(phase) * 0.289) * n,
-        foot = [n * 0.121, 0.13, d],
-        knee = [n * 0.12, 0.489, d * 0.51 + 0.06];
+        foot = [n * 0.121, 0.13 + stride * 0.115, d],
+        knee = [n * 0.12, 0.489 + stride * 0.042, d * 0.51 + 0.06 + stride * 0.086];
       pole([n * 0.096, 0.86, 0], knee, 0.102, black, 1, 0.079);
       pole(knee, foot, 0.082, black, 1, 0.061);
-      box(foot[0], 0.085, d + 0.059, 0.148, 0.133, 0.303, boots);
+      box(foot[0], foot[1] - 0.045, d + 0.059, 0.148, 0.133, 0.303, boots);
       let el = [n * 0.315, 1.106, -d * 0.52],
         hand = [n * 0.328, 0.812, -d + 0.084];
       if (wave && n === 1) {
         el = [0.471, 1.562, 0.084];
         hand = [0.516 + sin(phase) * 0.183, 1.96, 0.116];
       }
+      if (outfit === 'umbrella' && n < 0) hand = [-0.195, 1.344, 0.29];
+      if (outfit === 'press') hand = [n * 0.12, 1.59, 0.26];
       pole([n * 0.18, 1.411, 0], el, 0.095, coat, 1, 0.078);
       pole(el, hand, 0.078, coat, 1, 0.054);
       box(...hand, 0.086, 0.146, 0.103, skin);
@@ -367,7 +430,29 @@ function createModels({ session, taxi: player }, geometry) {
     pole([0, 1.659, -0.029], [0, 1.804, -0.029], 0.164, hat, 1, 0.098, 9);
     pole([0, 1.804, -0.029], [0, 1.833, 0], 0.098, hat, 1, 0.014);
     if (id >= 0) costume(id, coat, hat);
-    return mesh();
+    if (outfit === 'umbrella') {
+      pole([-0.195, 1.23, 0.29], [-0.09, 2.26, 0.13], 0.015, nickel);
+      pole([-0.09, 1.978, 0.13], [-0.09, 2.154, 0.13], 0.716, coat, 1, 0.41, 10);
+      pole([-0.09, 2.154, 0.13], [-0.09, 2.23, 0.13], 0.41, coat, 1, 0.024, 10);
+      pole([-0.09, 1.965, 0.13], [-0.09, 1.98, 0.13], 0.692, cream, 1, 0.716, 10);
+    } else if (outfit === 'satchel') {
+      pole([-0.18, 1.4, 0.162], [0.225, 0.83, 0.2], 0.021, nickel);
+      box(0.214, 0.795, 0.153, 0.237, 0.249, 0.188, boots);
+      box(0.214, 0.871, 0.251, 0.228, 0.05, 0.011, gold);
+    } else if (outfit === 'crew') {
+      pole([0, 1.71, 0], [0, 1.85, 0], 0.189, gold, 1, 0.128, 9);
+      for (const y of [0.87, 1.01]) pole([0, y, 0], [0, y + 0.05, 0], 0.26, cream, 2, 0.255, 9);
+    } else if (outfit === 'press') {
+      box(0, 1.597, 0.288, 0.25, 0.154, 0.16, black);
+      pole([0, 1.59, 0.337], [0, 1.59, 0.482], 0.076, nickel, 2);
+      box(0, 1.742, 0.297, 0.168, 0.065, 0.073, cream);
+    } else if (outfit === 'scarf') {
+      pole([0, 1.36, 0], [0, 1.53, 0], 0.258, red, 1, 0.209, 8);
+      box(-0.094, 1.169, 0.223, 0.106, 0.429, 0.036, red);
+    }
+    const model = mesh();
+    model.shadow = [0.55, 0.73, 0.54];
+    return model;
   }
   function costume(id, coat, hair) {
     const teal = [0.084, 0.842, 0.774];
@@ -435,8 +520,27 @@ function createModels({ session, taxi: player }, geometry) {
     [[0.664, 0.453, 0.956], [1, 0.272, 0.223]],
     [[0.133, 0.302, 0.457], ink],
   ];
-  const pedestrians = [],
-    hailing = new Map();
+  const outfits = {
+    umbrella: [0.779, 0.076, 0.106],
+    raincoat: [0.068, 0.396, 0.569],
+    scarf: [0.221, 0.241, 0.35],
+    satchel: [0.076, 0.375, 0.311],
+    coat: [0.571, 0.291, 0.113],
+    crew: [0.997, 0.266, 0.051],
+    press: [0.104, 0.148, 0.206],
+  };
+  const pedestrians = new Map(), hailing = new Map();
+  function walker(outfit, step, wave = false) {
+    const frame = step === null ? -1 : GameMath.mod(floor(step), 8);
+    const key = outfit + (wave ? 'wave' : 'step') + frame;
+    if (!pedestrians.has(key)) {
+      const phase = frame < 0 ? null : frame * PI / 4;
+      const hat = outfit === 'scarf' ? [0.622, 0.336, 0.154] : ink;
+      const style = outfit === 'raincoat' ? 'umbrella' : outfit;
+      pedestrians.set(key, person(outfits[outfit], wave, phase, hat, -1, style));
+    }
+    return pedestrians.get(key);
+  }
   function passengerMesh(id, wave) {
     let frame = floor(session.time * (wave ? 3.7 : 8)) % 8,
       key = id * 16 + frame + (wave ? 8 : 0);
@@ -445,9 +549,6 @@ function createModels({ session, taxi: player }, geometry) {
       hailing.set(key, person(coat, wave, (frame * PI) / 4, hair, id));
     }
     return hailing.get(key);
-  }
-  for (let i = 0; i < 8; i++) {
-    pedestrians.push(person(i % 2 ? [0.247, 0.127, 0.088] : [0.109, 0.161, 0.142], false, (i * PI) / 4, ink));
   }
   function rickshaw() {
     let sea = [0.065, 0.63, 0.54];
@@ -471,11 +572,26 @@ function createModels({ session, taxi: player }, geometry) {
     return mesh();
   }
   fleet.push(rickshaw(), auto([0.81, 0.062, 0.026], false));
+  // Patrol cruiser, model 6. Keep the sedan's bumper and axle positions.
+  box(0, 1.764, -0.26, 1.61, 0.077, 0.38, ink);
+  for (const side of [-1, 1]) {
+    box(0.52 * side, 1.872, -0.26, 0.53, 0.151, 0.32, side < 0 ? red : Materials.blue, 4);
+    box(0.19 * side, 1.871, -0.26, 0.128, 0.13, 0.317, chrome, 2);
+    box(1.05 * side, 0.749, -0.088, 0.043, 0.565, 2.407, [0.85, 0.856, 0.862]);
+    box(1.075 * side, 0.745, -0.088, 0.019, 0.115, 2.41, [0.039, 0.113, 0.274]);
+    pole([1.088 * side, 0.77, 0.46], [1.102 * side, 0.77, 0.46], 0.192, gold, 2, 0.172, 6);
+    box(0.542 * side, 0.541, 2.782, 0.094, 0.572, 0.096, metal);
+  }
+  box(0, 0.696, 2.79, 1.151, 0.057, 0.077, metal);
+  pole([-0.768, 1.057, -1.96], [-0.79, 2.318, -2.202], 0.019, ink, 1, 0.008, 4);
+  fleet.push(auto([0.026, 0.05, 0.095], false));
+  for (const model of fleet) model.shadow = [1.71, 3.73, 0.85];
+  fleet[4].shadow = [1.13, 1.71, 0.76];
   box(0, 0.792, -0.59, 0.087, 0.579, 1.193, gold, enamel);
   box(0, 1.273, -0.59, 0.057, 0.412, 1.156, glass, 3);
   box(0, 1.513, -0.59, 0.08, 0.048, 1.166, gold, enamel);
   for (let i = 0; i < 9; i++)
     box(0.043, 0.909 + (i & 1) * 0.072, -0.067 - i * 0.132, 0.022, 0.073, 0.131, ink, stripe);
   const doorPanel = taxiMesh();
-  return { carmesh, cockpit, fleet, doorPanel, passengerMesh, pedestrians, steeringHub, gaugeCenter, gaugeSpacing };
+  return { carmesh, cockpit, fleet, doorPanel, passengerMesh, walker, steeringHub, gaugeCenter, gaugeSpacing };
 }

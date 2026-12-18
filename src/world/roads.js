@@ -23,6 +23,33 @@ const Roads = (() => {
     return road === 0 || road === 4 ? crossing >= 5 && crossing <= 6 : road % 4 !== 1 || crossing > 5;
   }
   const avenue = (n) => (offset(n) === 4 ? 6 : offset(n) % 4 === 2 ? 3 : 0);
+  // A city tile is centred on an intersection. The four tiles around a
+  // courtyard agree on its passages, even when generated in a different order.
+  function courtyard(i, j) {
+    const south = j * 128;
+    const north = south + 128;
+    const column = localZ(i * 128) / 128;
+    const row = localZ(south) / 128;
+    if (column === 8 || row === 8 || mod(column + row * 2, 5) > 1) return null;
+    const district = world(i, j);
+    // Keep waterfronts, bridge approaches and the broadcast mast intact.
+    if ((district === 1 || district === 3) && (column + 1) % 3 === 0) return null;
+    if (district === 2 && (column === -1 || column === 0) && row >= 0 && row <= 6) return null;
+    if (district === 6 && ((!column && !row) || (column === 4 && row === -2))) return null;
+    // Resort wings and factory chimneys reach much farther into the block.
+    const resort = district === 3;
+    if (abs(bend(south)) > (resort || district === 4 ? 0 : 15)) return null;
+    const start = warp(south);
+    const end = warp(north);
+    if (abs(start - end) > (resort ? 4 : 5)) return null;
+    const slot = resort ? 64 : 57.58;
+    const x = i * 128 + slot + (start + end) / 2;
+    const z = south + slot;
+    const west = i * 128 + warp(z);
+    return { x, z, west, east: west + 128, south, north };
+  }
+  const alleyWidth = 8.4;
+  const lotWidth = 34;
   // The central Kowloon viaduct crosses five streets, with two separate carriageways.
   function localZ(b) {
     return b - span * Math.round(b / span);
@@ -85,11 +112,21 @@ const Roads = (() => {
   // Light rain in Hollywood, residual moisture in Kowloon. 1 is fully saturated.
   const wetness = [0.35, 0, 0.2, 0, 0, 0, 0, 0];
   const level = [0, 0, 1];
+  function streetEdge(x, z, u, dx, dz, edge) {
+    if (edge < 6.61 || max(dx, dz) < 32) return edge;
+    const yard = courtyard(floor(u / 128), floor(z / 128));
+    if (!yard) return edge;
+    const a = abs(x - yard.x);
+    const b = abs(z - yard.z);
+    const inset = min(min(a, b) - alleyWidth / 2, max(a, b) - lotWidth / 2);
+    return min(edge, 7.39 + inset);
+  }
   function curbHeight(x, z) {
     const u = x - warp(z);
-    const dx = abs(delta(u)) - avenue(round(u / 128));
-    const dz = abs(delta(z)) - avenue(round(z / 128));
-    return smooth((min(dx, dz) - 6.61) / 1.94);
+    const dx = abs(delta(u));
+    const dz = abs(delta(z));
+    const edge = min(dx - avenue(round(u / 128)), dz - avenue(round(z / 128)));
+    return smooth((streetEdge(x, z, u, dx, dz, edge) - 6.61) / 1.94);
   }
 
   // Match the markings and paved areas in the road shader in world space.
@@ -118,12 +155,14 @@ const Roads = (() => {
       dz = abs(delta(z));
     const ex = avenue(round(u / 128)),
       ez = avenue(round(z / 128));
-    const edge = min(dx - ex, dz - ez);
+    const mainEdge = min(dx - ex, dz - ez);
+    const edge = streetEdge(x, z, u, dx, dz, mainEdge);
     const curb = smooth((edge - 6.61) / 1.94);
     if (!winter) {
       const longitudinal = dx - ex < dz - ez;
       if (edge >= 7.39 || region === 1) material = 'PAVEMENT';
       else if (
+        edge === mainEdge &&
         painted(longitudinal ? dx : dz, longitudinal ? z : u, longitudinal ? ex : ez, max(dx - ex, dz - ez))
       )
         material = 'PAINTED_GROUND';
@@ -172,6 +211,9 @@ const Roads = (() => {
     car.z = z;
   }
   return {
+    courtyard,
+    alleyWidth,
+    lotWidth,
     wetness,
     sample,
     obstacles,

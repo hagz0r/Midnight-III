@@ -7,7 +7,8 @@ function createStunts({ taxi, session, trip, trafficState, bonus, career, sunris
   const fields = [
     'x', 'z', 'yaw', 'heading', 'speed', 'yawRate', 'pitchCar', 'pitchV', 'lean', 'leanV',
     'spring', 'heaveV', 'elevation', 'viaduct', 'branch', 'deckSlope', 'curbLevel', 'steer',
-    'steerAngle', 'gear', 'engineRPM', 'revs', 'driveLoad', 'airHeight', 'sliding', 'brake', 'rearLock',
+    'steerAngle', 'gear', 'shiftDelay', 'engineRPM', 'revs', 'driveLoad', 'airHeight', 'sliding', 'brake', 'rearLock',
+    'dents',
   ];
   const tape = Array.from({ length: capacity }, () => ({}));
   let head = 0;
@@ -121,7 +122,7 @@ function createStunts({ taxi, session, trip, trafficState, bonus, career, sunris
     head = (head - stride + capacity) % capacity;
     Object.assign(taxi, tape[head]);
     taxi.friction = null;
-    taxi.boost = taxi.throttle = taxi.acceleration = taxi.lateralAcceleration = 0;
+    taxi.boost = taxi.pedal = taxi.throttle = taxi.acceleration = taxi.lateralAcceleration = 0;
     session.tapeSeconds = remaining * stepSeconds;
     if (remaining > 0) return;
     for (const wheel of taxi.wheels) {
@@ -214,6 +215,11 @@ function createStunts({ taxi, session, trip, trafficState, bonus, career, sunris
     jump = null;
   }
 
+  function repair() {
+    taxi.dents = [0, 0, 0, 0];
+    for (const frame of tape) frame.dents = taxi.dents;
+  }
+
   reset();
-  return { beforeStep, afterStep, phantom, rewind, jumpRequest, reset };
+  return { beforeStep, afterStep, phantom, rewind, jumpRequest, repair, reset };
 }

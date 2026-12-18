@@ -1,7 +1,7 @@
 'use strict';
 
 function bindControls(
-  { session, trafficState, taxi, camera, trip, weather, art, career, sunrise },
+  { session, trafficState, taxi, camera, trip, weather, art, career, sunrise, patrol },
   cv,
   lifecycle,
   audio,
@@ -45,7 +45,7 @@ function bindControls(
     session.hails = event.target.checked;
   };
   session.hails = $('hails').checked;
-  for (let key of ['trafficOn', 'unlimited']) {
+  for (let key of ['trafficOn', 'unlimited', 'patrols']) {
     let input = $(key);
     try {
       let saved = localStorage.getItem('midnight.' + key);
@@ -57,6 +57,8 @@ function bindControls(
       try {
         localStorage.setItem('midnight.' + key, String(input.checked));
       } catch {}
+      if (key === 'trafficOn') $('patrols').disabled = !session.trafficOn;
+      if (!session.patrols || !session.trafficOn) patrol.reset();
       if (!session.trafficOn) {
         session.race = null;
         trafficState.canChallenge = false;
@@ -260,6 +262,7 @@ function bindControls(
     }
     if (k === 'KeyR') {
       run();
+      session.hornAt = session.time;
       playFX('horn', 0.48, 1, 0, 0.37);
       playFX('horn', 0.108, 0.818, 0.011, 0.316, -0.09, 1600);
       if (session.time - tap < 0.52 && trafficState.canChallenge && !session.race) {

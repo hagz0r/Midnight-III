@@ -2,9 +2,12 @@
 
 // Junctions share one clock with the overhead signals. Hold a green wave on
 // the introductory movie-strip ride while the driver learns the controls.
+function greenWave(i, j, firstRide) {
+  return firstRide && Roads.world(i, j) === 0 && Roads.offset(j) === 0 && Roads.offset(i) <= 3;
+}
+
 function greenSignal(time, i, j, horizontal, firstRide) {
-  if (firstRide && Roads.world(i, j) === 0 && Roads.offset(j) === 0 && Roads.offset(i) <= 3)
-    return !!horizontal;
+  if (greenWave(i, j, firstRide)) return !!horizontal;
   const phase = GameMath.mod(time + i * 3 + j * 5, 18);
   // Give the expressway three extra seconds while keeping both all-red gaps.
   const priority = Number(Roads.avenue(i) === 6) - Number(Roads.avenue(j) === 6);
@@ -13,7 +16,7 @@ function greenSignal(time, i, j, horizontal, firstRide) {
 }
 
 function createTraffic(
-  { taxi, trafficState, session, trip, bonus, career, sunrise },
+  { taxi, trafficState, session, trip, bonus, career, sunrise, patrol, art },
   audio,
   races,
   rewards,
@@ -59,7 +62,7 @@ function createTraffic(
     if (d >= drawDistance) return;
     const r = lerp(prev.r, a.r, alpha),
       id = a.id;
-    const visibility = smooth((drawDistance - d) / 36);
+    const visibility = smooth((drawDistance - d) / 36) * (a.visibility ?? 1);
     const h = lerp(prev.h, a.h + (a.spring || 0), alpha);
     const pitch = lerp(prev.pitch, a.pitch || 0, alpha);
     const lean = lerp(prev.lean, a.lean || 0, alpha);
@@ -75,6 +78,17 @@ function createTraffic(
       (c) => c * visibility,
     );
     trafficState.vehicleLights.push([[A + ax * s, height, B + az * s], clr]);
+    if (a.patrol && !a.retiring) {
+      const pulse = art.options.reducedMotion ? 0 : sin(session.time * 12);
+      for (const side of [-1, 1]) {
+        const x = A + az * side * 0.52 - ax * 0.26;
+        const z = B - ax * side * 0.52 - az * 0.26;
+        const lamp = (0.55 + side * pulse * 0.45) * visibility;
+        const color = side < 0 ? [2.4 * lamp, 0.053 * lamp, 0.034 * lamp] : [0.086 * lamp, 0.56 * lamp, 2.8 * lamp];
+        trafficState.flow.push([x, h + 1.88, z, ...color, 2.1, 1.14, 1]);
+        trafficState.vehicleLights.push([[x, h + 1.88, z], color]);
+      }
+    }
     for (let m of [-1, 1])
       trafficState.flow.push([
         A + ax * s + az * m * (id === 4 ? 0.52 : 0.833),
@@ -92,6 +106,7 @@ function createTraffic(
     const eligible =
       session.running &&
       !session.race &&
+      !patrol?.car &&
       !trip.riding &&
       !trip.boarding &&
       !trip.leaving &&
@@ -241,7 +256,9 @@ function createTraffic(
       if (competitive && VehicleCollision.overlaps(test, competitive)) return false;
       return !all.some((other) => other !== t && VehicleCollision.overlaps(test, other));
     }
-    const input = TrafficDriver.follow(t, goal, locate, dt, rearClear);
+    const input = t.patrol
+      ? patrol.controls(t, all, dt, rearClear)
+      : TrafficDriver.follow(t, goal, locate, dt, rearClear);
     const next = VehiclePhysics.step(t, input, { roadAt, collide }, dt);
     t.travelSpeed = hypot(next.x - t.x, next.z - t.z) / dt;
     Roads.place(t, next.x, next.z);
@@ -256,13 +273,16 @@ function createTraffic(
   function advance(dt) {
     trafficState.signalTime = session.time;
     trafficState.firstRide = career?.episode === 0 && trip.onDuty && !session.race && !sunrise?.active;
+    patrol?.update(dt, trafficState.firstRide);
     if (!session.trafficOn || session.practice) {
       fleet.clear();
       trafficState.canChallenge = false;
       trafficState.parkTime = 0;
       return;
     }
-    for (const [k, t] of fleet) if (hypot(t.x - taxi.x, t.z - taxi.z) > 272) fleet.delete(k);
+    for (const [k, t] of fleet) {
+      if (!t.patrol && hypot(t.x - taxi.x, t.z - taxi.z) > 272) fleet.delete(k);
+    }
     const all = [...fleet.values()];
     if (session.time >= nextScan || !fleet.size) {
       populate(all);
@@ -284,6 +304,10 @@ function createTraffic(
         pitch: t.pitch || 0,
         lean: t.lean || 0,
       };
+      if (t.patrol) {
+        physical(t, t.pace, all, competitive, dt);
+        continue;
+      }
       const ax = sin(t.r),
         az = cos(t.r);
       const dx = taxi.x - t.x,

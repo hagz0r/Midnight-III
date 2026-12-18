@@ -78,6 +78,7 @@ function translateInterface() {
        'Fast travel and returning to the district start cancel your current fare. You can try the chapter again.',
     'На счету': 'Balance',
     'Комплектация': 'Equipment',
+    'Выправить кузов': 'Repair bodywork',
     'Послушать финал': 'Listen to the ending',
     'Переиграть историю': 'Replay story',
     'Начни с первого вызова в Голливуде. Деньги, гараж, достижения и открытые финалы сохранятся.':
@@ -88,6 +89,11 @@ function translateInterface() {
     'Аркадное': 'Arcade',
     'Классическое': 'Classic',
     'Машины на дорогах': 'Traffic',
+    'Полицейские погони': 'Police pursuits',
+    'Синие вывески P отмечают сквозные дворы. На карте ищи голубые проезды. Вмятины можно бесплатно убрать в гараже.':
+      'Blue P signs mark shortcuts through courtyards. Look for light blue lanes on the map. The garage removes dents for free.',
+    'Три секунды выше 115 км/ч привлекут патруль. На три секунды скройся из виду или оторвись на 95 м, чтобы пополнить нитро. Остановка рядом с патрулём обнулит FLOW.':
+      'Three seconds above 115 km/h attracts a patrol. Stay out of sight or 95 m ahead for three seconds to refill your nitro. Pulling over near the patrol resets FLOW.',
     'Вибрация геймпада': 'Controller vibration',
     'Бесконечное нитро': 'Unlimited nitro',
     'Зеркало · V': 'Mirror · V',

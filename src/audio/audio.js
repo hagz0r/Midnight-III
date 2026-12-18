@@ -2,7 +2,7 @@
 
 function createAudio(state) {
   const { trip, session, taxi, bonus, trafficState, weather, camera, art } = state;
-  const { min, abs, exp } = Math;
+  const { min, max, abs, exp } = Math;
   const { clamp, lerp, smooth, mod } = GameMath;
   const deck = $('song');
   const selection = $('station');
@@ -135,7 +135,16 @@ function createAudio(state) {
       limit.ratio.value = 6;
       limit.attack.value = 0.001;
       limit.release.value = 0.21;
-      limit.connect(ac.destination);
+      // Several impacts can land inside the compressor's attack window. Leave
+      // 6 dB at the shaper input and round just the peaks above 0.65.
+      const peaks = ac.createWaveShaper();
+      peaks.curve = Float32Array.from({ length: 1025 }, (_, i) => {
+        const x = i / 256 - 2;
+        const excess = abs(x) - 0.65;
+        return excess <= 0 ? x : Math.sign(x) * (0.65 + 0.25 * Math.tanh(excess / 0.25));
+      });
+      peaks.connect(ac.destination);
+      limit.connect(gain(0.5, peaks));
       mix = gain(muted ? 0 : 0.88, limit);
       fxBus = gain($('sfx').value / 100, mix);
       driveFilter = ac.createBiquadFilter();
@@ -259,6 +268,47 @@ function createAudio(state) {
   let prevBoost = 0;
   let exhaustAt = -1;
   let motorLoad = 0;
+  const stroke = taxi.wheels.map((wheel) => wheel.compression);
+  let nextBump = 0;
+  let sirenPan;
+  function suspension(texture) {
+    let impact = 0;
+    let side = 0;
+    for (const [i, wheel] of taxi.wheels.entries()) {
+      const travel = (wheel.compression - stroke[i]) * taxi.handling.springTravel;
+      stroke[i] = wheel.compression;
+      if (travel > impact) {
+        side = Math.sign(wheel.x);
+        impact = travel;
+      }
+    }
+    if (session.rewinding || taxi.airHeight || !texture || ac.currentTime < nextBump) return;
+    const force = smooth((impact - 0.034) / 0.095) * smooth(abs(taxi.speed) / 5);
+    if (force < 0.05) return;
+    nextBump = ac.currentTime + 0.07;
+    playFX('damper', force * texture * 0.28, 1.21 - 0.36 * force, 0, 0.31, side * 0.32, 1250, driveFilter);
+  }
+
+  function patrolSound(cabin) {
+    const level = clamp(session.siren || 0);
+    if (!level && !sirenPan) return;
+    if (!sirenPan) {
+      sirenPan = ac.createStereoPanner();
+      sirenPan.connect(fxBus);
+    }
+    let pitch = 1;
+    const car = state.patrol?.car;
+    if (car) {
+      const bearing = Math.atan2(car.x - taxi.x, car.z - taxi.z);
+      const pan = 0.76 * Math.sin(bearing - camera.camYaw - camera.view);
+      sirenPan.pan.setTargetAtTime(pan, ac.currentTime, 0.08);
+      const closing = taxi.speed * Math.cos(bearing - taxi.heading) - car.speed * Math.cos(bearing - car.heading);
+      pitch += clamp(closing / 343, -0.13, 0.13);
+    }
+    const cutoff = (cabin ? 640 : 900) + 1250 * level;
+    bed('siren', 0.11 * level, pitch, cutoff, sirenPan);
+  }
+
   function sound(dt, gas, slide, nos) {
     musicLevel();
     if (!ac || session.paused) return;
@@ -267,27 +317,35 @@ function createAudio(state) {
     const rev = smooth((taxi.engineRPM - 840) / 6100);
     const texture = $('roadSound').value / 100;
     const quiet = impactGain() * ($('sfx').value / 100);
-    motorLoad = lerp(motorLoad, gas * (taxi.shiftDelay ? 0.28 : 1), 1 - exp(-dt * 15));
+    const clutch = 1 - 0.76 * smooth(taxi.shiftDelay / 0.095);
+    motorLoad = lerp(motorLoad, gas * clutch, 1 - exp(-dt * 22));
     ambience(dt, texture * quiet);
     cues();
+    suspension(texture);
     fxBus.gain.setTargetAtTime(quiet * (1 - 0.21 * bonus.flowFX) * (1 - weather.ice * 0.21), ac.currentTime, 0.079);
-    if (prevPedal && !gas && rev > 0.47 && session.time > exhaustAt) {
+    if (prevPedal > 0.25 && gas <= 0.25 && rev > 0.47 && session.time > exhaustAt && !session.rewinding) {
       exhaustAt = session.time + 0.72;
       playFX('boom', 0.21 * rev, 1.8, 0.023, 0.23, -0.23, 1280);
     }
-    if (prevBoost > 0.77 && nos < prevBoost && nos < 0.94) playFX('drive', 0.22, 1.24, 0, 0.33, 0.21, 2600);
+    if (prevBoost > 0.77 && nos <= 0.77) playFX('drive', 0.22, 1.24, 0, 0.33, 0.21, 2600);
     prevPedal = gas;
     prevBoost = nos;
-    bed('engine', 0.18 + 0.18 * motorLoad + 0.064 * rev, pitch, 410 + 1340 * motorLoad + 880 * rev);
-    const intake = 0.08 + 0.12 * motorLoad * rev + 0.122 * motion * (1 - motorLoad);
-    bed('engine', intake, pitch, 150 + 365 * rev, driveFilter, 'intake', 'bandpass');
-    const roll = 0.048 + 0.25 * motion + 0.11 * weather.rain * motion + 0.16 * trafficState.rumble;
+    const cabin = camera.mode === 3;
+    const exhaust = 0.137 + 0.13 * motorLoad + 0.052 * rev;
+    bed('engine', cabin ? exhaust * 0.78 : exhaust, pitch, 430 + 1050 * motorLoad + 720 * rev);
+    const intake = 0.025 + motorLoad * (0.084 + 0.18 * rev);
+    bed('intake', cabin ? intake * 1.18 : intake, pitch, 330 + 1420 * motorLoad + 1650 * rev);
+    const contact = taxi.airHeight || !taxi.contacts ? 0 : 1;
+    const roll = contact * motion * (0.26 + 0.18 * weather.wetRoad) + 0.16 * trafficState.rumble;
     bed('drive', roll * texture, 0.61 + 0.95 * motion, 730 + 1740 * motion);
     bed('drive', nos * (0.32 + rev * 0.1), 1.42 + 0.83 * rev, 1480 + 1720 * nos, driveFilter, 'boost', 'bandpass');
     const cornering = smooth((abs(taxi.lateralAcceleration) - 9) / 17);
-    const slip = taxi.tireSlip;
-    const squeal = clamp(0.15 * cornering + 0.62 * slip + 0.15 * slide + taxi.brake * 0.1 * motion);
-    bed('rubber', texture * squeal * 0.84, 0.68 + 0.28 * slip + 0.21 * motion + 0.14 * rev, 1240 + 2250 * slip);
+    const slip = contact * max(taxi.tireSlip, 0.2 * cornering, taxi.brake * 0.14);
+    const squeal = texture * smooth(motion * 5) * (0.54 * slip + 0.18 * slide);
+    const slick = max(weather.wetRoad * 0.54, weather.icyRoad);
+    bed('rubber', squeal * (1 - 0.74 * slick), 0.64 + 0.28 * slip + 0.24 * motion, 1450 + 2290 * slip);
+    bed('rain', squeal * slick, 0.82 + 0.48 * motion, 1300 + 1600 * slip, driveFilter, 'spray', 'bandpass');
+    patrolSound(cabin);
   }
   function audition(enabled) {
     if (enabled && !ac) startAudio();

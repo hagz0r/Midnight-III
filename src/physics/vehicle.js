@@ -241,11 +241,15 @@ const VehiclePhysics = (() => {
       car.brake = input.brake ?? 0;
       return (car.brake * car.handling.brakeForce * ticks) / frequency ** 2;
     }
+    if (input.arcade) {
+      StreetDrive.controls(car, input, ticks / frequency);
+      return 0;
+    }
     const { turn = 0, throttle = 0, reverse = 0, handbrake = false } = input;
     car.steer = clamp(car.steer + ((turn - car.steer) * ticks) / 5, -1, 1);
-    const demand = input.arcade && reverse ? -reverse : throttle - reverse;
+    const demand = throttle - reverse;
     const stopped = abs(forward) < 0.01;
-    const burnout = !input.arcade && stopped && throttle * 255 > 150 && reverse * 255 > 150;
+    const burnout = stopped && throttle * 255 > 150 && reverse * 255 > 150;
     const braking =
       !stopped && (forward > 0 ? demand < 0 : demand >= 0 && (car.pedal <= 0.5 || forward <= -0.15));
     car.pedal = burnout ? throttle : braking ? 0 : demand;
@@ -431,7 +435,7 @@ const VehiclePhysics = (() => {
     car.friction = null;
     Suspension.support(car, body, surface, ticks, input.arcade);
     const forward = dot(body.move, body.forward);
-    if (input.gearChange && !brake) gearChange(car, body, forward);
+    if (input.gearChange && !input.arcade && !brake) gearChange(car, body, forward);
     const driven = car.wheels.some((w) => w.driven && w.count > 0);
     const thrust = Transmission.drive(car, forward, car.pedal, input.nitro, driven, ticks);
     const traction = (spec.traction / 250) * 0.25;
@@ -491,7 +495,7 @@ const VehiclePhysics = (() => {
     const rearSlip = max(car.wheels[2].slip, car.wheels[3].slip);
     car.sliding =
       smooth((abs(car.yaw - car.heading) - 0.075) / 0.43) * rearSlip * smooth((car.speed - 3) / 6);
-    Transmission.updateRPM(car, driven, dt);
+    Transmission.updateRPM(car, driven, dt, input.arcade);
     return next;
   }
 

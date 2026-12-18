@@ -26,7 +26,7 @@ function sampleControls(down, until) {
 }
 
 function createDriving(
-  { taxi, session, trip, bonus, weather, camera, trafficState, career, sunrise },
+  { taxi, session, trip, bonus, weather, camera, trafficState, career, sunrise, street },
   audio,
   rewards,
   cityTiles,
@@ -153,9 +153,11 @@ function createDriving(
       dt,
     );
     shifted = previousGear > 0 && taxi.gear > previousGear;
-    if (shifted) playFX('door', 0.115, 1.72, 0, 0.127, 0, 970);
+    if (shifted) playFX('shift', 0.095 + 0.11 * taxi.throttle, 1, 0, 0.22, 0.12, 2100);
+    else if (previousGear > taxi.gear && taxi.gear > 0) playFX('shift', 0.1, 1.2, 0, 0.18, 0.12, 1650);
     const wasRaised = taxi.curbLevel > 0.48;
     Roads.place(taxi, next.x, next.z, session.practice);
+    street?.advance();
     if (career?.kit === 'regen' && !sunrise?.active && KeyS && !taxi.airHeight && previousSpeed > 40 / 3.6) {
       const recovered = GameMath.clamp(previousSpeed - taxi.speed, 0, 20 * dt);
       taxi.nitro = min(1, taxi.nitro + recovered * 0.017);
@@ -164,7 +166,7 @@ function createDriving(
     const isRaised = taxi.curbLevel > 0.48;
     if (wasRaised !== isRaised && time - taxi.curbTimer > 0.37) {
       taxi.curbTimer = time;
-      playFX('door', 0.113, 0.69, 0, 0.19);
+      playFX('damper', 0.1, isRaised ? 1.14 : 0.82, 0, 0.24, 0, 740);
     }
   }
   function collide(car, body, ticks) {

@@ -36,24 +36,26 @@ function startGame(canvas) {
   const fares = createFares(state, audio);
   const rewards = createRewards(state, audio);
   const stunts = createStunts(state, audio, fares, rewards);
-  const races = createRaces(state, audio, fares, rewards);
 
   const programs = createPrograms(gl);
   uploadTextures(gl);
   const geometry = createGeometry(gl);
   const models = createModels(state, geometry);
   const city = createCity(createDistrictBuilder(geometry));
+  state.patrol = createPatrol(state, city);
+  const street = state.street = createStreetLife(state, city, audio);
+  const races = createRaces(state, audio, fares, rewards);
   const traffic = createTraffic(state, audio, races, rewards, city);
   const driving = createDriving(state, audio, rewards, city, stunts);
   const scene = { ...state, taxi: driving.view };
   const rig = createCameraRig(scene);
-  const { drawActors } = createActorRenderer(scene, gl, programs, models, geometry, city);
+  const actors = createActorRenderer(scene, gl, programs, models, geometry, city);
   const particles = createParticles(scene, gl, programs, city, audio);
   const surface = createLensSurface(scene, gl, programs.surface);
   const anime = createAnimeSprites($('animation'), scene);
-  const renderer = createRenderer(scene, canvas, gl, programs, city, drawActors, particles, surface);
+  const renderer = createRenderer(scene, canvas, gl, programs, city, actors, particles, surface);
 
-  const menu = createGameMenu(state, audio);
+  const menu = createGameMenu(state, audio, stunts);
   const lifecycle = createLifecycle(state, audio, fares, rewards, climate, particles, driving, menu);
   const finishRun = bindSunrise(state, lifecycle, audio);
   const pollPad = createGamepad(state, stunts, fares, lifecycle);
@@ -75,12 +77,14 @@ function startGame(canvas) {
   function simulate(dt, now) {
     session.time += dt;
     city.update(taxi.x, taxi.z, session.practice);
+    street.prepare();
     const alpha = driving.update(dt, traffic.advance, session.running, now);
     if (session.running) {
       races.sprint(dt);
       fares.jobs(dt);
     }
     traffic.render(alpha);
+    street.render();
     if (session.running) {
       rewards.momentum(dt);
       if (sunrise.active) {

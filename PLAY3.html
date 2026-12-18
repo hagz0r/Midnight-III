@@ -94,6 +94,7 @@
       <div id="boxMirror"><canvas id="mirrorFilm" width="960" height="220"></canvas></div>
       <div id="prompt" hidden></div>
       <div id="dash">
+        <div id="pursuit" hidden><span></span><i></i></div>
         <div id="tricks">
           <button id="jumpCar"><kbd>X</kbd><span>Прыжок</span></button>
           <button id="rewind"><kbd>Z</kbd><span>Отмотка</span></button>
@@ -200,6 +201,7 @@
           <h3 id="paintTitle"></h3>
           <button id="buyPaint"></button>
           <small id="paintInfo"></small>
+          <button id="repair" hidden>Выправить кузов</button>
           <label for="equipment">Комплектация</label>
           <select id="equipment"></select>
           <p id="equipmentInfo"></p>
@@ -226,6 +228,7 @@
             </select>
           </label>
           <label>Машины на дорогах <input id="trafficOn" type="checkbox" checked /></label>
+          <label>Полицейские погони <input id="patrols" type="checkbox" checked /></label>
           <label>Вибрация геймпада <input id="rumble" type="checkbox" checked /></label>
           <label>Бесконечное нитро <input id="unlimited" type="checkbox" /></label>
           <label>Зеркало · V <input id="mirrorCheck" type="checkbox" checked /></label>
@@ -267,6 +270,8 @@
           <div class="controls">Скрыть интерфейс <b>H</b></div>
           <p>Для дрифта набери 65–90 км/ч, начни поворот и коротко нажми ручник. Чтобы подержать занос, приотпусти газ. Для выхода поверни руль в сторону заноса и добавь газ. Перекладки умножают очки.</p>
           <p>За обгоны, заносы и мягкие посадки получаешь нитро. Перепрыгни машину и приземлись на колёса, чтобы заработать $10.</p>
+          <p>Синие вывески P отмечают сквозные дворы. На карте ищи голубые проезды. Вмятины можно бесплатно убрать в гараже.</p>
+          <p>Три секунды выше 115 км/ч привлекут патруль. На три секунды скройся из виду или оторвись на 95 м, чтобы пополнить нитро. Остановка рядом с патрулём обнулит FLOW.</p>
           <p>Заполни FLOW чистой ездой и трюками. На 12 секунд откроется «Фантом». Держи нитро, чтобы пройти сквозь машины. За каждую получишь от $3 до $9. В гонке «Фантом» отключён.</p>
           <p>Перемотка возвращает такси на свободное место перед ударом. Часы заказа продолжают идти. В гонке кассета отключена.</p>
         </section>
@@ -436,6 +441,7 @@
     <script src="src/render/models.js"></script>
     <script src="src/world/district-builder.js"></script>
     <script src="src/world/city.js"></script>
+    <script src="src/render/street.js"></script>
     <script src="src/render/actors.js"></script>
     <script src="src/render/particles.js"></script>
     <script src="src/render/anime.js"></script>
@@ -451,6 +457,8 @@
     <script src="src/game/taxi.js"></script>
     <script src="src/game/races.js"></script>
     <script src="src/game/traffic-driver.js"></script>
+    <script src="src/game/patrol.js"></script>
+    <script src="src/game/street-life.js"></script>
     <script src="src/game/traffic.js"></script>
     <script src="src/game/rewards.js"></script>
     <script src="src/audio/samples.js"></script>

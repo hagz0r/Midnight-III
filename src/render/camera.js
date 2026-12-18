@@ -139,6 +139,11 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
     );
 
     const driver = camera.mode === 3;
+    // Pull in as soon as the rendered view meets a wall. Extend the arm
+    // gradually on the way out so a row of doorways cannot pump the view.
+    const release = cut || driver ? 1 : 1 - exp(-dt * 4.8);
+    camera.armX = lerp(camera.armX ?? 1, 1, release);
+    camera.armZ = lerp(camera.armZ ?? 1, 1, release);
     const turn = preview ? preview.turn : clamp(taxi.yawRate * 0.79, -1, 1);
     camera.turn = lerp(camera.turn, turn, 1 - exp(-dt * (abs(turn) > abs(camera.turn) ? 15 : 7)));
     const drift = spring('slide', preview ? 0 : taxi.sliding, 15, dt);
@@ -190,9 +195,57 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
   return { update };
 }
 
-function cameraView(camera, taxi, stage, clock, aspect) {
-  const { sin, cos, tan, atan2 } = Math;
-  const { cross, clamp, lerp } = GameMath;
+// Clip the segment from the roof to the intended eye against the same
+// oriented walls as the taxi. A soft margin starts the move before a corner
+// reaches the centre of the frame. Low rails and narrow poles do not zoom it.
+function chaseClearance(taxi, dx, dz, near, slide) {
+  const { abs, sin, cos, max, min, hypot } = Math;
+  const { smooth, lerp } = GameMath;
+  const length = max(1e-6, hypot(dx, dz));
+  const margin = slide ? 2.2 : 0.26;
+  let armX = 1, armZ = 1;
+  for (const tile of near) {
+    for (const wall of tile.fixtures) {
+      if (wall.top < taxi.elevation + 1.8 || min(wall.hw, wall.hl) < 0.25) continue;
+      const x = wall.x - taxi.x;
+      const z = wall.z - taxi.z;
+      if (max(abs(x), abs(z)) > length + wall.hw + wall.hl + margin) continue;
+      const c = cos(wall.r), s = sin(wall.r);
+      const u = c * x - s * z, v = s * x + c * z;
+      const a = c * dx - s * dz, b = s * dx + c * dz;
+      const gapU = abs(u) - wall.hw, gapV = abs(v) - wall.hl;
+      if (gapU <= 0 && gapV <= 0) return [0, 0];
+      const towardU = gapU > 0 && u * a > 0;
+      const towardV = gapV > 0 && v * b > 0;
+      if (!towardU && !towardV) continue;
+      // Separation along both wall axes and the segment's normal. Tighten
+      // the margin along a parallel facade to avoid zooming at every doorway.
+      const gap = max(
+        abs(u - a / 2) - abs(a) / 2 - wall.hw,
+        abs(v - b / 2) - abs(b) / 2 - wall.hl,
+        (abs(u * b - v * a) - wall.hw * abs(b) - wall.hl * abs(a)) / length,
+        u * a <= 0 ? gapU * margin * (1 - abs(a) / length) : 0,
+        v * b <= 0 ? gapV * margin * (1 - abs(b) / length) : 0,
+      );
+      if (gap >= margin) continue;
+      const hitU = towardU ? (gapU - 0.52) / abs(a) : -Infinity;
+      const hitV = towardV ? (gapV - 0.52) / abs(b) : -Infinity;
+      const entry = max(0, hitU, hitV);
+      if (entry >= 1) continue;
+      const arm = lerp(entry, 1, smooth((gap - 0.24) / (margin - 0.24)));
+      // Slide parallel to a facade as the taxi turns under an arch. On an
+      // angled wall, shorten the whole arm along the original line of sight.
+      const normalX = hitU > hitV ? abs(c) : abs(s);
+      if (!slide || normalX > 1e-6) armX = min(armX, arm);
+      if (!slide || normalX < 1 - 1e-6) armZ = min(armZ, arm);
+    }
+  }
+  return [armX, armZ];
+}
+
+function cameraView(camera, taxi, stage, clock, aspect, near) {
+  const { sin, cos, tan, atan2, abs, max, min } = Math;
+  const { cross, clamp, lerp, smooth } = GameMath;
   const narrow = clamp((1.26 - aspect) * 0.9);
   const driver = camera.mode === 3 && !camera.shooting;
   const feature = camera.shooting || driver ? 0 : camera.showcase ? 1 : (1 - stage) ** 2;
@@ -226,7 +279,7 @@ function cameraView(camera, taxi, stage, clock, aspect) {
     pitch = atan2(height - 0.95, distance) + camera.orbitTilt;
     roll = 0;
   } else if (!driver) pitch -= taxi.deckSlope * cos(angle) * 0.68;
-  const ox = sin(angle),
+  let ox = sin(angle),
     oz = cos(angle);
   const sway = camera.shooting ? 0 : lerp(camera.sway, -1.54 * (1 - narrow), feature);
   let eye;
@@ -241,9 +294,40 @@ function cameraView(camera, taxi, stage, clock, aspect) {
     );
   } else {
     const ground = camera.shooting ? taxi.elevation : camera.ground;
-    eye = [taxi.x - ox * distance, ground + height, taxi.z - oz * distance];
-    eye[0] += sway * oz;
-    eye[2] -= sway * ox;
+    let dx = -ox * distance + sway * oz;
+    let dz = -oz * distance - sway * ox;
+    if (near && !camera.shooting && !camera.showcase && taxi.viaduct == null) {
+      const [limitX, limitZ] = chaseClearance(taxi, dx, dz, near, true);
+      camera.armX = min(camera.armX ?? 1, limitX);
+      camera.armZ = min(camera.armZ ?? 1, limitZ);
+      if (min(camera.armX, camera.armZ) < 0.99999) {
+        const x = dx * camera.armX, z = dz * camera.armZ;
+        // Sliding past one corner can uncover a second wall across the alley.
+        const [clear] = chaseClearance(taxi, x, z, near, false);
+        const arm = Math.hypot(x, z) * clear / Math.hypot(dx, dz);
+        const range = distance * arm;
+        angle += atan2(x * dz - z * dx, x * dx + z * dz) * smooth(range / 2);
+        ox = sin(angle);
+        oz = cos(angle);
+        dx = x * clear;
+        dz = z * clear;
+        // Swing up over the roof when the wall is closer than the boot.
+        // Keep the rear bumper visible even if the cab turns across the view.
+        const { width, length } = taxi.handling;
+        const along = abs(cos(angle - taxi.yaw));
+        const across = abs(sin(angle - taxi.yaw));
+        const reach = (along * length + across * width) / 2;
+        const focus = 0.91 + airborne * 0.84;
+        const lift = smooth((1 - arm) / 0.86);
+        const rise = lerp(height, 6.68 + airborne, lift);
+        pitch += atan2(rise - focus, range) - atan2(height - focus, distance);
+        fov = min(1.9, fov + 0.32 * lift + narrow * 1.24 * across * smooth((1 - arm) * 4));
+        const lower = atan2(rise - airborne - 0.22, range - reach) - fov * 0.46;
+        pitch = lerp(pitch, max(pitch, lower), smooth((1 - arm) * 8));
+        height = rise;
+      }
+    }
+    eye = [taxi.x + dx, ground + height, taxi.z + dz];
   }
   const fw = [ox * cos(pitch), -sin(pitch), oz * cos(pitch)];
   const right = [oz, 0, -ox];

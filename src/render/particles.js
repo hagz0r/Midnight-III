@@ -232,7 +232,7 @@ function createParticles(
     // Sample each contact independently. The driven fronts can spin while the rear rolls.
     for (const [index, tire] of taxi.wheels.entries()) {
       const slip = tire.slip;
-      const strength = max(slip, tire.front ? 0 : 0.24 * spray);
+      const strength = max(slip, tire.front ? 0 : 0.38 * spray);
       const rate = density * smooth(strength / 0.38) * (tire.front ? 0.65 : 1);
       if (!rate || !tire.compression || art.preview) {
         emission[index] = 0;
@@ -244,8 +244,8 @@ function createParticles(
       while (emission[index] >= 1) {
         emission[index]--;
         const age = emission[index] / rate;
-        const spread = side * (1.1 + rnd() * 1.8 + slip * 1.7);
-        const wake = 0.09 + 0.12 * rnd();
+        const spread = side * (0.75 + rnd() * 1.9 + slip * 1.1);
+        const wake = 0.06 + 0.19 * rnd();
         const seed = rnd();
         plumes.push({
           x: wheel.x - vx * age,
@@ -254,9 +254,9 @@ function createParticles(
           vx: vx * wake + cos(taxi.yaw) * spread,
           vz: vz * wake - sin(taxi.yaw) * spread,
           age: age - dt,
-          life: (0.95 + 0.55 * seed) * (1 - 0.23 * weather.wetRoad),
-          size: (0.82 + rnd() * 0.36) * (0.6 + 0.4 * strength),
-          opacity: strength * (reduced ? 0.22 : 0.47) * (tire.front ? 0.55 : 1) * (1 - 0.4 * weather.anime),
+          life: (0.81 + 0.79 * seed) * (1 - 0.43 * spray),
+          size: (0.69 + rnd() * 0.43) * (0.54 + 0.46 * strength),
+          opacity: strength * (reduced ? 0.23 : 0.52) * (tire.front ? 0.48 : 1) * (1 - 0.4 * weather.anime),
           spray,
           seed,
         });
@@ -271,9 +271,9 @@ function createParticles(
       const travel = (1 - exp(-p.age * 2.4)) / 2.4;
       const x = p.x + p.vx * travel + weather.wind[0] * p.age * 0.24;
       const z = p.z + p.vz * travel + weather.wind[1] * p.age * 0.24;
-      const size = p.size * (0.32 + 1.52 * sqrt(t) + 0.82 * t);
-      const height = size * (0.61 + 0.29 * t);
-      const y = p.y + height * 0.48 + t * (0.54 + 0.52 * p.seed);
+      const size = p.size * (0.24 + 1.32 * sqrt(t) + 0.97 * t);
+      const height = size * (0.49 + 0.43 * t - 0.21 * p.spray);
+      const y = p.y + height * 0.41 + t * (0.42 + 0.73 * p.seed) * (1 - p.spray);
       // Smoke instances carry opacity, noise seed and age instead of an additive light colour.
       glow(x, y, z, p.opacity, p.seed, t, size, height, 7);
       if (p.spray > 0 && p.age < 0.39 && !reduced) {
@@ -307,22 +307,33 @@ function createParticles(
     const boost = art.preview ? camera.boost : taxi.boost;
     const pop =
       art.preview || art.options.reducedMotion ? 0 : taxi.throttle * smooth(taxi.shiftDelay / 0.09);
+    const mist = weather.profile.fogDensity * (1 - 0.82 * weather.day) *
+      (0.32 + 0.48 * weather.rain + 0.38 * weather.hk + 0.67 * weather.ice);
+    if (mist > 0.08 && art.options.quality !== 'low') {
+      for (let i = 0; i < min(10, cityTiles.lanterns.length); i++) {
+        const [x, y, z] = cityTiles.lanterns[i];
+        const light = mist * 0.18;
+        const tint = weather.hk + weather.ice;
+        glow(x, y, z, light * (1 - tint * 0.62), light * 0.87, light * (0.52 + tint * 0.44), 4.9, 7.3, 9);
+      }
+    }
     for (let s of [-1, 1]) {
-      local(s * 0.907, 0.742, -2.845, 0.88 + taxi.brake, 0.036, 0.019, 0.764, 0.335, 1);
-      local(s * 0.907, 0.744, -2.869, 0.129 + 0.24 * taxi.brake, 0.007, 0.003, 1.27, 0.68);
+      const rear = taxi.dents[s < 0 ? 2 : 3];
+      const taillight = 1 - 0.8 * rear;
+      const rx = s * 0.907 * (1 - 0.12 * rear);
+      const rz = -2.845 + 0.28 * rear;
+      const ry = 0.742 - 0.077 * rear;
+      local(rx, ry, rz, (0.88 + taxi.brake) * taillight, 0.036, 0.019, 0.764, 0.335, 1);
+      local(rx, ry, rz - 0.024, (0.129 + 0.24 * taxi.brake) * taillight, 0.007, 0.003, 1.27, 0.68);
       if (taxi.lightsOn) {
-        local(s * 0.743, 0.691, 2.774, 1, 1.31, 1.5, 1.47, 0.991, 1);
-        for (let i = 0; i < 9; i++)
-          local(
-            s * (0.69 + i * 0.12),
-            0.62,
-            3 + i * 1.36,
-            0.022,
-            0.031,
-            0.041,
-            0.94 + i * 0.32,
-            0.65 + i * 0.161,
-          );
+        const front = taxi.dents[s < 0 ? 0 : 1];
+        const light = 0.84 * (1 - 0.78 * front);
+        const x = s * 0.743 * (1 - 0.12 * front);
+        const z = 2.774 - 0.26 * front;
+        const y = 0.691 - 0.076 * front;
+        local(x, y, z, light, 1.17 * light, 1.28 * light, 1.21, 0.84, 1);
+        const beam = light * mist;
+        local(x, y, z, 0.13 * beam, 0.18 * beam, 0.24 * beam, 2.95, 14.5, 10);
       }
       if (boost + pop > 0.03) {
         const flicker = art.options.reducedMotion ? 1 : 1 + 0.15 * sin(weather.clock * 41 + s);

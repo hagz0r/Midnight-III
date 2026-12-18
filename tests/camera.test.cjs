@@ -131,6 +131,75 @@ test('chase follows the travelled arc, settles on exit and resets after teleport
   assert.equal(corner(60, 1, 3), 0);
 });
 
+test('all chase views clear angled walls and keep the rear bumper in frame', () => {
+  for (const mode of [0, 1, 2]) {
+    const { camera, taxi, advance } = simulation();
+    camera.mode = mode;
+    const angle = 0.67;
+    const s = Math.sin(angle), c = Math.cos(angle);
+    taxi.yaw = taxi.heading = angle;
+    camera.cut = true;
+    advance(2);
+    const wall = { x: taxi.x - 5 * s, z: taxi.z - 5 * c, r: angle, hw: 12, hl: 1.5 };
+    for (const aspect of [16 / 9, 9 / 16]) {
+      const { eye, fw, rt, up, zoom } = context.cameraView(camera, taxi, 1, 0, aspect, [{ fixtures: [wall] }]);
+      assert.ok((taxi.x - eye[0]) * s + (taxi.z - eye[2]) * c < 3.5);
+      for (const side of [-1, 1]) {
+        const x = side * taxi.handling.width / 2;
+        const z = -taxi.handling.length / 2;
+        const bumper = [taxi.x + c * x + s * z - eye[0], 0.3 - eye[1], taxi.z - s * x + c * z - eye[2]];
+        const dot = (axis) => bumper.reduce((sum, value, i) => sum + value * axis[i], 0);
+        assert.ok(Math.abs(dot(up)) * zoom < dot(fw));
+        assert.ok(Math.abs(dot(rt)) * zoom < dot(fw) * aspect);
+      }
+    }
+  }
+});
+
+test('the camera slides along an alley wall and recovers gradually until a camera cut', () => {
+  const { camera, taxi, step } = simulation();
+  const wall = { x: taxi.x - 2.2, z: taxi.z, r: 0, hw: 1, hl: 16 };
+  const view = (fixtures) => context.cameraView(camera, taxi, 1, 0, 16 / 9, [{ fixtures }]);
+  const initial = view([]);
+  assert.deepEqual(view([wall]), initial);
+  camera.drag = true;
+  let previous = initial;
+  for (let frame = 1; frame <= 45; frame++) {
+    camera.view = frame / 30;
+    step(1 / 60);
+    const current = view([wall]);
+    assert.ok(current.eye[0] > wall.x + wall.hw);
+    assert.ok(Math.abs(current.pitch - previous.pitch) < 0.06);
+    previous = current;
+  }
+  step(1 / 60);
+  const recovery = view([]);
+  const open = context.cameraView(camera, taxi, 1, 0, 16 / 9);
+  assert.ok(open.pitch < recovery.pitch && recovery.pitch < previous.pitch);
+  camera.cut = true;
+  step(0);
+  assert.deepEqual(view([]), open);
+});
+
+test('posts and low rails keep chase steady, and wall avoidance only affects external driving views', () => {
+  const { camera, taxi } = simulation();
+  const view = (fixtures) => context.cameraView(camera, taxi, 1, 0, 16 / 9, [{ fixtures }]);
+  const wall = { x: taxi.x, z: taxi.z - 5, r: 0, hw: 7, hl: 1 };
+  const initial = view([]);
+  assert.deepEqual(view([{ ...wall, top: 1.2 }, { ...wall, hw: 0.16 }]), initial);
+  camera.mode = 3;
+  const cockpit = view([]);
+  assert.deepEqual(view([wall]), cockpit);
+  context.$ = () => ({ value: '38' });
+  camera.shooting = true;
+  try {
+    const photo = view([]);
+    assert.deepEqual(view([wall]), photo);
+  } finally {
+    delete context.$;
+  }
+});
+
 test('strong shake uses contact direction, severity, blink timing and cooldown', () => {
   function peak(speed, x, z) {
     const sim = simulation();

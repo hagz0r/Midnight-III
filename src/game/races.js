@@ -1,6 +1,6 @@
 'use strict';
 
-function createRaces({ weather, session, trip, taxi, trafficState, camera, sunrise }, audio, fares, rewards) {
+function createRaces({ weather, session, trip, taxi, trafficState, camera, sunrise, patrol }, audio, fares, rewards) {
   const { restHail } = fares;
   const { warp, delta, avenue, slope, bridgeAxis, localZ, span, arch, fork } = Roads;
   const { abs, cos, sin, hypot, PI, floor, max, min, sqrt } = Math;
@@ -12,6 +12,10 @@ function createRaces({ weather, session, trip, taxi, trafficState, camera, sunri
   }
   function challenge() {
     if (session.rewinding || taxi.airHeight > 0 || sunrise?.active) return;
+    if (patrol?.car) {
+      session.hint(localize('Сначала закончи погоню', 'End the pursuit first'));
+      return;
+    }
     if (session.practice) {
       session.hint(localize('Для заезда вернись в город через Esc', 'Press Esc and return to the city to race'));
       return;

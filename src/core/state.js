@@ -13,6 +13,9 @@ function createGameState() {
     actionUntil: 0,
     events: [],
     trafficOn: true,
+    patrols: true,
+    siren: 0,
+    hornAt: -10,
     hails: false,
     unlimited: false,
     hint(text, seconds = 3) {
@@ -27,6 +30,7 @@ function createGameState() {
     taxi: {
       ...VehiclePhysics.createVehicle(),
       lightsOn: 1,
+      dents: [0, 0, 0, 0],
       nitro: 1,
       branch: 0,
       viaduct: null,

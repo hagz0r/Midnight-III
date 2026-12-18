@@ -120,5 +120,5 @@ const TrafficDriver = (() => {
     return t.pace * max(0, (time - 0.2) / 1.3);
   }
 
-  return { cruise, follow, avoid };
+  return { cruise, follow, avoid, reversing };
 })();

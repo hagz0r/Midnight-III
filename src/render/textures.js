@@ -88,4 +88,50 @@ function uploadTextures(gl) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   }
   alphabet();
+
+  // Both gauge faces share a mipmapped strip. The moving needles stay in
+  // world space and use the same end angles as these printed graduations.
+  const gauges = document.createElement('canvas');
+  gauges.width = 1024;
+  gauges.height = 512;
+  const ctx = gauges.getContext('2d');
+  function dial(x, divisions, increment, label, tint) {
+    ctx.save();
+    ctx.translate(x, 256);
+    const face = ctx.createRadialGradient(0, 0, 60, 0, 0, 254);
+    face.addColorStop(0, '#11171d');
+    face.addColorStop(0.7, '#050911');
+    face.addColorStop(1, '#1b2731');
+    ctx.fillStyle = face;
+    ctx.fillRect(-256, -256, 512, 512);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowBlur = 6;
+    ctx.font = '600 38px "Barlow Condensed", "Arial Narrow", sans-serif';
+    const marks = divisions * 5;
+    for (let i = 0; i <= marks; i++) {
+      const angle = 4.224 * i / marks - 2.112;
+      const major = i % 5 === 0;
+      const color = i / marks > 0.81 ? '#ff4524' : tint;
+      ctx.strokeStyle = ctx.shadowColor = color;
+      ctx.lineWidth = major ? 9 : 4;
+      const a = Math.sin(angle), b = -Math.cos(angle);
+      const r = major ? 196 : 219;
+      ctx.beginPath();
+      ctx.moveTo(a * 236, b * 236);
+      ctx.lineTo(a * r, b * r);
+      ctx.stroke();
+      if (major) {
+        ctx.fillStyle = color;
+        ctx.fillText(String(i / 5 * increment), a * 160, b * 160, 62);
+      }
+    }
+    ctx.font = '600 28px "Barlow Condensed", "Arial Narrow", sans-serif';
+    ctx.fillStyle = ctx.shadowColor = tint;
+    ctx.fillText(label, 0, 79, 159);
+    ctx.restore();
+  }
+  dial(256, 7, 1, '×1000', '#93f8de');
+  dial(768, 10, 20, 'km/h', '#ffbc6a');
+  texSetup(6, gauges.width, gauges.height, gauges);
 }

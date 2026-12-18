@@ -4,9 +4,9 @@ function createDistrictBuilder(geometry) {
   const { vertex, pole, box, label, quad, mesh } = geometry;
   const { sin, cos, PI, floor, abs, min, hypot, max } = Math;
   const { metal, black, amber, ink, lightRed, cream, lemon, jade, rose, blue, snow } = Materials;
-  const { rng, TAU } = GameMath;
-  const { world, offset, localZ, dimRoad, avenue, warp, bend, fork, arch } = Roads;
-  let lights, poles, crowds, lamps, actors, fixtures;
+  const { rng, TAU, clamp } = GameMath;
+  const { world, offset, localZ, dimRoad, avenue, warp, bend, fork, arch, courtyard, alleyWidth, lotWidth } = Roads;
+  let lights, poles, crowds, lamps, actors, fixtures, parked;
   function grass(x, z) {
     // Separate seed keeps the neighbourhood layout independent of detail level.
     const random = rng(Math.round(x * 823 + z * 173));
@@ -96,7 +96,7 @@ function createDistrictBuilder(geometry) {
       h * 0.65 + 0.55,
       0,
     ]);
-    lamps.push([[x, y, z], col.map((c) => c * 0.62)]);
+    lamps.push([[x, y, z], col.map((c) => c * 0.62), [angle, w, h, id + 1]]);
   }
   function marquee(at, angle, palace) {
     const trim = palace ? rose : amber;
@@ -495,6 +495,7 @@ function createDistrictBuilder(geometry) {
     lamps = [];
     actors = [];
     fixtures = [];
+    parked = [];
   }
   function practiceTile({ region, z, halfSize }) {
     beginTile();
@@ -530,8 +531,143 @@ function createDistrictBuilder(geometry) {
         }
       }
     }
-    return { fixtures: walls, mesh: mesh(), lights, poles, crowds, X: 0, Z: z, lamps, actors };
+    return { fixtures: walls, mesh: mesh(), lights, poles, crowds, X: 0, Z: z, lamps, actors, parked };
   }
+  // The curb drops to street level across each driveway. Split exactly at
+  // the two ends of the slope so even a cut spanning two tiles is seamless.
+  function sidewalk(loc, junction, winter, entrance) {
+    const start = 8 + junction;
+    const cuts = [];
+    for (let t = start; t < 64; t += 4) cuts.push(t);
+    cuts.push(64);
+    if (entrance !== null) {
+      for (const sign of [-1, 1]) {
+        for (const slope of [0, 1.15]) {
+          const t = entrance + sign * (alleyWidth / 2 + slope);
+          if (t > start && t < 64) cuts.push(t);
+        }
+      }
+      cuts.sort((a, b) => a - b);
+    }
+    const level = (t) => entrance === null ? 1 : clamp((abs(t - entrance) - alleyWidth / 2) / 1.15);
+    const edge = winter ? 0.26 : 0.152;
+    for (let k = 1; k < cuts.length; k++) {
+      const a = cuts[k - 1], b = cuts[k];
+      const from = level(a), to = level(b);
+      if (max(from, to) < 0.001 || b - a < 0.001) continue;
+      quad(
+        loc(a, 7.52, 0), loc(b, 7.52, 0), loc(b, 7.67, edge * to), loc(a, 7.67, edge * from),
+        winter ? snow : [0.531, 0.507, 0.433], 1, [0, 1, 0],
+      );
+      quad(
+        loc(a, 7.67, edge * from), loc(b, 7.67, edge * to), loc(b, 12, 0.094 * to), loc(a, 12, 0.094 * from),
+        winter ? snow : [0.32, 0.326, 0.296], 11, [0, 1, 0],
+      );
+    }
+  }
+
+  // Each corner owns a quarter of the lot and its parked cars. Shortcuts
+  // stay loaded independently of which street the player entered from.
+  function parking(yard, sx, sz, district) {
+    const half = lotWidth / 2;
+    const at = (u, v, y) => [yard.x + u * sx, y, yard.z + v * sz];
+    const slab = (x, z, w, d, y, tint, material) =>
+      quad(at(x, z, y), at(x + w, z, y), at(x + w, z + d, y), at(x, z + d, y), tint, material, [0, 1, 0]);
+    slab(0, 0, half, half, 0.008, metal, 44);
+    // Inside a sharp bend the back of a building can occupy the western row.
+    if (sx < 0 && bend(yard.south)) return;
+    const paint = district === 4 ? [0.91, 0.52, 0.12] : [0.96, 0.89, 0.68];
+    const random = rng(Math.round(yard.x * 17 + yard.z * 41) + sx * 7 + sz);
+    const first = 5.6;
+    const spacing = 3.64;
+    const back = half - 0.45;
+    slab(back, first, 0.127, 3 * spacing, 0.021, paint, 11);
+    for (let n = 0; n <= 3; n++) {
+      slab(back - 6.53, first + n * spacing, 6.53, 0.123, 0.021, paint, 11);
+    }
+    const space = floor(random() * 3);
+    const [x, , z] = at(back - 3.26, first + (space + 0.5) * spacing, 0);
+    const angle = sx * (random() < 0.68 ? -1 : 1) * PI / 2;
+    const model = sz < 0 ? 1 + floor(random() * 3) : floor(random() * 4);
+    parked.push([x, z, angle, model]);
+    fixtures.push({ x, z, r: angle, hw: 1.08, hl: 2.8, top: 1.56, material: 'CAR' });
+  }
+
+  function passage(yard, horizontal, side, extra, district) {
+    const x = horizontal ? yard.x : side > 0 ? yard.west : yard.east;
+    const z = horizontal ? side > 0 ? yard.south : yard.north : yard.z;
+    const a = horizontal ? (side === 1 ? 0 : PI) : side * PI / 2;
+    const c = cos(a), s = sin(a);
+    const at = (u, y, d) => [x + c * u + s * d, y, z - s * u + c * d];
+    const panel = (u, y, d, w, h, depth, tint, kind = 1) =>
+      box(...at(u, y, d), w, h, depth, tint, kind, a);
+    const half = alleyWidth / 2;
+    const end = abs(horizontal ? z - yard.z : x - yard.x) - lotWidth / 2;
+    const gate = extra + 12.21;
+    const accent = [jade, cream, lightRed, rose, blue, amber, rose, jade][district];
+    const stone = [0.4, 0.35, 0.323];
+    const wall = [12, 13, 14, 15, 16, 17, 14, 13][district];
+    const start = extra + 6.47;
+    quad(
+      at(-half, 0.008, start), at(half, 0.008, start), at(half, 0.008, end), at(-half, 0.008, end),
+      metal, 44, [0, 1, 0],
+    );
+    for (const sign of [-1, 1]) {
+      const u = sign * (half + 0.41);
+      const depth = gate + 6;
+      const [px, , pz] = at(u, 0, depth);
+      fixtures.push({ x: px, z: pz, r: a, hw: 0.41, hl: 6 });
+      panel(u, 4.41, depth, 0.82, 8.82, 12, stone, wall);
+      panel(u, 4.32, gate, 0.91, 8.64, 0.54, metal);
+      panel(u, 3.93, gate - 0.29, 0.119, 7.32, 0.08, accent, 4);
+      panel(sign * (half - 0.06), 0.61, depth, 0.17, 0.37, 12, ink);
+      for (const d of [gate + 1.7, gate + 9.83]) {
+        const lamp = at(sign * (half - 0.18), 3.36, d);
+        panel(sign * (half - 0.18), 3.36, d, 0.23, 0.11, 1.62, cream, 4);
+        poles.push(lamp);
+        lights.push([...lamp, 0.64, 0.44, 0.26, 1.41, 1.41, 1]);
+      }
+      const line = sign * (half - 0.54);
+      quad(
+        at(line, 0.021, gate), at(line + 0.133, 0.021, gate),
+        at(line + 0.133, 0.021, end), at(line, 0.021, end), cream, 11, [0, 1, 0],
+      );
+    }
+    // A projecting, double-sided P is readable from either direction.
+    const blade = half + 0.41;
+    panel(blade, 4.72, gate - 1.18, 0.3, 2.22, 1.94, ink);
+    panel(blade, 4.72, gate - 1.18, 0.32, 2.087, 1.79, [0.027, 0.17, 0.55], 4);
+    for (const sign of [-1, 1]) {
+      const face = blade + sign * 0.17;
+      panel(face, 4.72, gate - 1.18 - sign * 0.38, 0.04, 1.49, 0.209, cream, 4);
+      panel(face, 5.04, gate - 1.18 + sign * 0.38, 0.04, 0.77, 0.209, cream, 4);
+      for (const y of [5.36, 4.72]) panel(face, y, gate - 1.18, 0.04, 0.21, 0.83, cream, 4);
+    }
+    lamps.push([at(blade, 4.72, gate - 1.18), [0.134, 0.42, 0.93]]);
+    panel(0, 8.39, gate, 10.77, 1.13, 1.06, metal);
+    panel(0, 7.86, gate - 0.52, 10.77, 0.093, 0.14, accent, 4);
+    if (district === 0 || district === 3) {
+      for (let n = 0; n < 4; n++)
+        panel(0, 8.87 + 0.27 * n, gate - 0.55, 9.89 - n * 2.05, 0.098, 0.15, n % 2 ? accent : amber, 4);
+      for (let n = -7; n <= 7; n++) panel(n * 0.62, 8.324, gate - 0.56, 0.143, 0.148, 0.14, cream, 4);
+    } else if (district === 1 || district === 7) {
+      for (let n = 0; n < 4; n++)
+        panel(0, 9.12 + 0.6 * n, gate, 8.56 - 2.04 * n, 0.645, 0.98, stone, wall);
+      for (const sign of [-1, 1]) pole(at(sign * 4.23, 5.87, gate), at(sign * 2.31, 7.89, gate), 0.19, stone);
+    } else if (district === 4) {
+      panel(0, 8.99, gate, 11.12, 0.21, 1.32, snow);
+      for (let n = -4; n <= 4; n++)
+        pole(at(n - 0.23, 8.09, gate - 0.54), at(n + 0.23, 8.67, gate - 0.54), 0.075, cream, 1, 0.075, 4);
+    } else {
+      panel(0, 8.91, gate, 12.32, 0.29, 2.56, ink);
+      for (let n = -3; n <= 3; n++) {
+        const d = gate - 0.86;
+        pole(at(n * 1.28, 7.23, d), at(n * 1.28, 7.92, d), 0.27, accent, 4, 0.28, 8);
+        panel(n * 1.28, 7.19, d, 0.42, 0.087, 0.42, ink);
+      }
+    }
+  }
+
   function district(i, j) {
     let r = rng(72363 + Math.imul(i, 678671) + Math.imul(j, 100077)),
       X = i * 128,
@@ -594,29 +730,22 @@ function createDistrictBuilder(geometry) {
           }
         }
         for (let tr of [-1, 1]) {
-          let loc = (t, b, h) => pos(tr * t, b, h);
-          for (let t = 8 + junction; t < 64; t += 4) {
-            let edge = D == 4 ? 0.26 : 0.152;
-            quad(
-              loc(t, 7.52, 0),
-              loc(min(64, t + 4), 7.52, 0),
-              loc(min(64, t + 4), 7.67, edge),
-              loc(t, 7.67, edge),
-              D == 4 ? snow : [0.531, 0.507, 0.433],
-              1,
-              [0, 1, 0],
-            );
-            quad(
-              loc(t, 7.67, edge),
-              loc(min(64, t + 4), 7.67, edge),
-              loc(min(64, t + 4), 12, 0.094),
-              loc(t, 12, 0.094),
-              D == 4 ? snow : [0.32, 0.326, 0.296],
-              11,
-              [0, 1, 0],
-            );
+          const loc = (t, b, h) => pos(tr * t, b, h);
+          const yard = courtyard(i + min(0, dir ? tr : s), j + min(0, dir ? s : tr));
+          const entry = yard && tr * (dir ? yard.x - X - warp(Z) : yard.z - Z);
+          sidewalk(loc, junction, D === 4, entry);
+          if (yard) {
+            if (dir) parking(yard, -tr, -s, D);
+            if (tr > 0) passage(yard, dir, s, extra, D);
           }
           if (D === 3) {
+            if (dir) {
+              const visitors = rng(1561 + i * 2927 + j * 5413 + tr * 127 + s * 31);
+              for (let n = 0; n < 3; n++) {
+                const [x, , z] = pos(tr * (28 + 9 * n), 8.68);
+                crowds.push([x, z, dir, tr, visitors() * TAU, visitors()]);
+              }
+            }
             if (!(beach && ((!dir && s === -1) || (dir && tr === -1)))) {
               let v = pos(tr * 37, !dir && bend(Z + tr * 37) ? 25.5 : 13.44);
               const resortId = center && !dir && s > 0 && tr > 0 ? 1 : floor(r() * 8);
@@ -651,6 +780,7 @@ function createDistrictBuilder(geometry) {
             }
           }
           for (let q = dir ? 1 : 0; q < 4; q++) {
+            if (yard && tr > 0 && q === 3) continue;
             let t = tr * (19.24 + 12.78 * q);
             if (highway && abs(t) < 43) continue;
             let sweep = !dir && bend(Z + t) !== 0 && q > 0;
@@ -695,7 +825,7 @@ function createDistrictBuilder(geometry) {
       box(X + warp(Z), 8.07, Z, 128, 1.12, 6.1, metal);
       for (let a of [-2.78, 2.78]) box(X + warp(Z), 7.53, Z + a, 128, 0.071, 0.127, jade, 4);
     }
-    return { fixtures, mesh: mesh(), lights, poles, crowds, X, Z, lamps, actors, D };
+    return { fixtures, mesh: mesh(), lights, poles, crowds, X, Z, lamps, actors, parked, D };
   }
   function bridge(X, Z) {
     let t0 = localZ(Z),

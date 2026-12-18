@@ -71,6 +71,11 @@ uniform vec4 climateFX; // world wind XZ, monochrome, heat
 uniform vec4 hazeFX; // fog density, Hollywood, rear monochrome, airborne snow
 vec3 rearGrade(vec3 rgb) { return mix(rgb, vec3(dot(rgb,vec3(.299,.587,.114))), hazeFX.z); }
 uniform vec3 fogCol;uniform vec4 weather;uniform float oldTown;uniform vec4 modeFX;
+uniform vec4 dents; // front left/right, rear left/right
+float panelDamage(vec2 point) {
+  vec2 sides=mix(dents.zw,dents.xy,smoothstep(-1.3,1.3,point.y));
+  return mix(sides.x,sides.y,clamp(.5+.49*point.x,0.,1.));
+}
 `;
 
   const sv = `out vec2 uv;
@@ -160,6 +165,7 @@ uniform float steer,wheelAngle;
 uniform mediump int role;
 uniform vec3 steeringHub;
 uniform vec4 dials;
+uniform vec4 wiperAxis;
 uniform vec3 cabPaint, cabStripe;
 uniform vec4 axle,wheelRotation;
 uniform float tireRadius;
@@ -178,6 +184,11 @@ if (extra.z == 38. || extra.z == 39.) {
   info.z = 2.;
 }
 if (vehicle && role == 1) {
+  if (extra.z == 45.) {
+    vec2 arm=wiperAxis.xy*extra.x+vec2(-wiperAxis.y,wiperAxis.x)*extra.y;
+    wp+=vec3(arm.x,arm.y*wiperAxis.zw);
+    info.z=29.;
+  }
   if (extra.z == 41. || extra.z == 42.) {
     bool tach = extra.z == 41.;
     vec2 center = vec2(tach ? dials.x : dials.y, dials.z);
@@ -209,6 +220,20 @@ if (vehicle && role == 1) {
       n.xz = lock * n.xz;
     }
   } else {
+    // Keep wheels and cabin fixed. Compress the bumper and fold the adjacent
+    // sheet metal together in model space before applying suspension travel.
+    if (abs(pos.z)>1.24 && pos.y<1.31) {
+      float damage=panelDamage(pos.xz)*(1.-smoothstep(1.05,1.31,pos.y));
+      float corner=smoothstep(1.98,2.88,abs(pos.z))*damage;
+      float fold=smoothstep(1.62,2.36,abs(pos.z))*(1.-smoothstep(2.36,2.87,abs(pos.z)));
+      wp.z-=sign(pos.z)*.31*corner;
+      wp.x-=pos.x*.125*corner;
+      wp.y+=damage*fold*.117-corner*.068;
+      n=normalize(n+vec3(pos.x*.27*corner,corner*.17,sign(pos.z)*fold*damage*.4));
+    }
+    if (extra.z==38. || extra.z==39. || extra.z==5. || extra.z==6.) {
+      info.xy = vec2(pos.z + pos.x*.74, pos.y);
+    }
     wp.y -= axle.z;
   }
   wp = chassis * wp + vec3(body.x, poseFX.x + axle.z, body.y);
@@ -236,7 +261,12 @@ gl_Position=project(wp);}`,
       `
 in vec3 wp,n,c,info;
 uniform mediump int role;uniform float available;uniform vec3 lamps[10],beacons[12],neons[12];uniform sampler2D signs;
+uniform vec4 signPlane[12]; // tangent in XZ, inverse width and height
+uniform vec2 signTile[12];
+uniform float rain;
 uniform sampler2D pine;
+uniform sampler2D gauges, rearImage;
+uniform bool rearAvailable;
 uniform bool depthOnly;
 uniform vec3 practice; // centre Z, figure-eight radius, distance to barrier
 uniform vec3 trafficFX; // brake lights, dithered opacity, spectral traffic
@@ -269,6 +299,19 @@ vec3 taximeter(vec2 uv) {
 }
 void main(){
 int kind=int(info.z+.5);
+if(kind==46){
+  if(length(vec2(fract(info.x*2.),info.y)-.5)>.5)discard;
+  col=vec4(texture(gauges,info.xy).rgb,1.);
+  return;
+}
+if(kind==47){
+  if(rearAvailable){
+    vec3 reflection=texture(rearImage,info.xy).rgb;
+    col=vec4(reflection*vec3(.79,.88,.93)+vec3(.021,.036,.048),1.);
+    return;
+  }
+  kind=3;
+}
 if(kind==43){
   col=vec4(taximeter(info.xy),1.);
   return;
@@ -300,7 +343,8 @@ if(oldTown>.001){
 bool quiet=kind>=32&&kind<=37;if(quiet)kind-=20;
 float day=weather.x,ice=weather.y,vegas=weather.z,hk=weather.w;
 float wet=0.;float fine=0.;float glossy=0.;
-bool roadway=kind==0||kind==10;
+bool courtyard=kind==44;
+bool roadway=kind==0||kind==10||courtyard;
 vec2 city;
 float rough=0.;
 if(roadway||kind==22) rough=texNoise(p*2.)*.52+texNoise(p*6.)*.32+texNoise(p*21.)*.16;
@@ -333,6 +377,11 @@ float border=(1.-smoothstep(.061-aa,.061+aa,abs(across-6.99-ex)));
 float walk=step(8.1,crossing)*step(crossing,10.18)*step(.44,fract(across*1.15))*step(across,6.88+ex);
 vec3 paint=(vec3(1.,.69,.193)*doubleLine+vec3(.79,.808,.739)*(dashed+border))*smoothstep(10.,13.,crossing)+vec3(.53)*walk;
 float tar=.054+.064*rough+fine*.063+.028*sl;
+if(courtyard) {
+  road=1.;
+  paint=vec3(0.);
+  slush=1.;
+}
 if(practice.z>0.){
   vec2 pad=p-vec2(0.,practice.x);
   float radius=practice.y;
@@ -369,10 +418,21 @@ if(practice.z>0.)asphalt+=paint*detail*(.55+oldTown+.48*ice);
 vec3 sidewalk=vec3(.29+.099*rough+.076*fine)*(.76+.24*step(.023,min(fract(p.x),fract(p.y))));
 base=mix(mix(sidewalk,vec3(frost),ice),asphalt,road);
 float pools=texNoise(p*.47)*.53+texNoise(p*1.6)*.24+sl*.23;
-wet=road*(.16+.86*hazeFX.y+.6*hk+.14*ice+.12*oldTown)*(.41+.72*smoothstep(.285,.63,pools));
+float water=smoothstep(.34,.62,pools);
+wet=road*(.16+.86*hazeFX.y+.6*hk+.14*ice+.12*oldTown)*(.32+.87*water);
 heatMask=road*smoothstep(11.,52.,dist)*(1.-smoothstep(122.,198.,dist));
 fine=.41*fine+.7*(rough-.5);
-N=normalize(vec3(.14*fine,1.,.12*(texNoise(p*31.)-.49)));
+vec2 bumps=vec2(.14*fine,.12*(texNoise(p*31.)-.49))*(1.-.56*water);
+if(rain>.01 && dist<24. && wet>.32){
+  // Ripples spread from stable points in puddles as the car moves past them.
+  vec2 grid=p*1.65;
+  vec3 seed=textureLod(tex,(floor(grid)+.5)/256.,0.).rgb;
+  vec2 radial=fract(grid)-.5-(seed.xy-.5)*.49;
+  float phase=fract(clock*1.73+seed.z);
+  float wave=1.-smoothstep(.0,.046,abs(length(radial)-phase*.34));
+  bumps+=radial*(wave*(1.-phase)*min(1.,rain)*water*.66)*(1.-smoothstep(15.,24.,dist));
+}
+N=normalize(vec3(bumps.x,1.,bumps.y));
 }
 vec3 win=vec3(0.);
 if(kind>=12&&kind<=17){
@@ -486,7 +546,26 @@ float dep=dot(-rv,b.xz);
 float height=dep*slope-b.y;
 float beam=1./(1.+sq(dif)*298.+sq(height)*.153);
 float reflection=(beam*.69+beam*beam*.48+.004)*smoothstep(-.7,1.,dep)*max(0.,1.-d/3200.);
-color+=wet*hgl*reflection*(.51+fine*.78+grain*.59);
+float ripple=.45+fine*.78+grain*.59;
+color+=wet*hgl*reflection*ripple;
+if(signPlane[i].z>0. && wet>.22 && dep>0. && d<2304. && beam>.018){
+  // Intersect the reflected eye ray with the actual sign. Use its atlas
+  // lettering even when the light box itself lies outside the camera view.
+  vec4 panel=signPlane[i];
+  vec2 normal=vec2(-panel.y,panel.x);
+  vec3 ray=reflect(-V,normalize(vec3(N.x*.34,1.,N.z*.34)));
+  float facing=dot(ray.xz,normal);
+  float depth=abs(facing)>.035 ? dot(b.xz,normal)/facing : -1.;
+  if(depth>0. && depth<60.){
+    vec3 hit=ray*depth-b;
+    vec2 uv=vec2(sign(facing)*dot(hit.xz,panel.xy),-hit.y)*panel.zw+.5;
+    if(panel.z>panel.w)uv=uv.yx;
+    if(all(lessThan(abs(uv-.5),vec2(.5)))) {
+      float glyph=textureLod(signs,(signTile[i]+clamp(uv,.03,.97))*.125,2.7+.033*depth).r;
+      color+=hgl*wet*ripple*glyph*.76*(1.-smoothstep(28.,48.,depth));
+    }
+  }
+}
 }else{
 vec3 l=normalize(b);
 color+=hgl*(base*.27+vec3(.016))*max(dot(l,N),0.)*25./(d+22.);
@@ -512,7 +591,7 @@ float rays=beam*fx.x*(1.-smoothstep(.68,1.53+max(0.,z)*.08,above));
 color+=(base+.047)*vec3(.65,.854,1.)*rays*1.57*(1.-day*.73)/(1.+airHeight*.33);
 float tail=exp(-sq((abs(b.x)-.69)/(.37+abs(b.y)*.085))-.42*abs(b.y+2.38))*smoothstep(1.8,2.52,-b.y);
 color+=vec3(1.,.032,.014)*tail*(.24+fx.y*.59)*(.46+wet+fine)*exp(-abs(above));
-if(kind==0||kind==10||kind==23){
+if(roadway||kind==23){
 float ao=length(max(abs(b)-vec2(.88,2.02),0.));
 color*=1.-(.886/(1.+airHeight*.57))*(1.-smoothstep(0.,.81+.45*airHeight,ao));
 }}
@@ -565,6 +644,19 @@ if(kind==6)color=c*(.15+.85*(role==1?fx.x:1.));
 if(kind==8)color=c*(.13+fx.y);
 if(kind==9)color=c*(.06+fx.z);
 if(kind==40)color=c*(.12+step(.35,-fx.w));
+if(role==1 && info.y>0. && (kind==2 || kind==5 || kind==6)){
+  // Worn clear coat and exposed primer stay on the panel as the body rolls.
+  float damage=panelDamage(b)*smoothstep(.47,1.56,abs(b.y));
+  if(damage>.05){
+    vec2 scuff=vec2(info.x,info.y+.033*info.x);
+    float grain=texNoise(scuff*vec2(5.,146.));
+    float gouge=texNoise(scuff*vec2(1.9,6.6));
+    float abrasion=smoothstep(.64,.86,grain+gouge*.43);
+    float wear=damage*abrasion*(1.-smoothstep(.88,1.12,info.y));
+    color=mix(color,vec3(.17,.18,.19)+.58*smoothstep(.71,.91,grain),wear);
+    if(kind==5||kind==6)color*=1.-damage*.74;
+  }
+}
 color+=vec3(.39,.26,.25)*flash.w*exp(-length(flash.xyz-worldPos)*.033)*base;
 if(kind==25)color=c*(.44+.78*step(.22,dot(N,normalize(vec3(.56,.68,-.48)))));
 if(kind==26){
@@ -605,6 +697,7 @@ col=vec4(rearGrade(sceneColor),1.-heatMask*climateFX.w);
       `
 layout(location=0)in vec3 pos;layout(location=1)in vec3 rgb;layout(location=2)in vec3 detail;layout(location=3)in vec2 corner;
 out vec3 c;out vec2 uv;flat out float style;
+flat out vec3 scattered;
 void main(){
 vec2 v=corner;
 vec4 center=project(pos);if(detail.z==3.) v.x+=v.y*.24*detail.y/detail.x;
@@ -618,10 +711,36 @@ if(detail.z==4.) {
   v=mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*v;
 }
 uv=corner;style=detail.z;
+if(style==11.) {
+  // Soft contact shadows share the particle pass. The last two colour
+  // components hold the orientation of the footprint on the road.
+  vec3 point=pos;
+  point.xz+=mat2(rgb.y,-rgb.z,rgb.z,rgb.y)*(corner*detail.xy);
+  c=vec3(rgb.x*(1.-smoothstep(34.,52.,center.w)));
+  gl_Position=project(point);
+  return;
+}
+if(style==9. || style==10.) {
+  // A cone through the lamp axis and perpendicular to the eye ray. The
+  // interpolated depth lets nearby pedestrians and bodywork occlude the fog.
+  float reach=.5-.5*corner.y;
+  vec3 axis=style==9.?vec3(0.,-1.,0.):normalize(vec3(car.z,modeFX.w*car.w-.026,car.w));
+  vec3 side=cross(axis,pos-eye);
+  float width=detail.x*(.085+.915*reach);
+  vec3 point=pos+axis*(reach*detail.y)+normalize(side+vec3(.00001))*corner.x*width;
+  float angle=length(side)/max(.01,distance(eye,pos));
+  c=rearGrade(rgb)*smoothstep(.025,.35,angle)*(1.-smoothstep(33.,80.,center.w));
+  gl_Position=project(point);
+  return;
+}
 if(style==7.){
   // Collapse invisible billboards before they can fill the screen near the camera.
   v*=step(2.,center.w);
   c=vec3(rgb.x*smoothstep(2.,6.5,center.w),rgb.yz);
+  vec2 tail=carSpace(pos);
+  float red=exp(-sq(abs(tail.x)-.85)*.45-sq(tail.y+2.9)*.26);
+  scattered=vec3(.38,.048,.009)*red*(.39+fx.y*.61);
+  scattered+=vec3(.048,.1,.125)*hazeFX.y*clamp(pos.y*.52,0.,1.);
 }else if(style==8.) {
   v*=step(1.,center.w);
   c=rgb;
@@ -631,9 +750,22 @@ gl_Position=center+vec4(v*detail.xy*lens,0.,0.);
     common +
       `
 in vec3 c;in vec2 uv;flat in float style;
+flat in vec3 scattered;
 out vec4 col;
 void main(){
 float d=dot(uv,uv);float a=0.;
+if(style==11.) {
+  col=vec4(0.,0.,0.,c.x*(1.-smoothstep(.06,1.,d)));
+  return;
+}
+if(style==9.||style==10.) {
+  float reach=.5-.5*uv.y;
+  float shaft=sq(max(0.,1.-uv.x*uv.x))*smoothstep(.0,.08,reach);
+  float core=(1.-smoothstep(.0,.7,abs(uv.x)))*(1.-reach);
+  float fog=shaft*(.59+.41*core)*(1.-smoothstep(.0,1.,reach));
+  col=vec4(c*fog,0.);
+  return;
+}
 if(style==8.) {
   float x=abs(uv.x);
   float aa=clamp(fwidth(x),.008,.1);
@@ -651,14 +783,15 @@ if(style==7.){
   float age=c.z;
   vec2 seed=vec2(193.,79.)*c.y;
   vec2 q=uv*2.7+seed-vec2(age*1.6,age*3.1);
+  q.x+=uv.y*(age-.5)*sign(c.y-.5);
   vec2 curl=texture(tex,q/256.).rg-.5;
-  float cloud=texNoise(q*1.72+curl*1.4)*.6+texNoise(q*3.9-curl*1.7)*.28+texNoise(q*8.6)*.12;
-  float edge=d+.4*(.5-cloud);
-  float alpha=c.x*(1.-smoothstep(.03,1.,age))*(1.-smoothstep(.04,.94,edge))*(.48+.85*cloud);
-  vec3 smoke=mix(vec3(.48,.52,.57),vec3(.84,.84,.83),weather.x);
+  float cloud=texNoise(q*1.39+curl*2.4)*.6+texNoise(q*3.9-curl*2.1)*.28+texNoise(q*8.6)*.12;
+  float edge=d+.68*(.5-cloud);
+  float alpha=c.x*(1.-smoothstep(.08,1.,age))*(1.-smoothstep(.04,.94,edge))*(.23+1.23*cloud);
+  vec3 smoke=mix(vec3(.42,.46,.54),vec3(.84,.84,.83),weather.x);
   smoke=mix(smoke,vec3(.79,.88,.99),weather.y*.74);
-  smoke+=vec3(.32,.048,.009)*(1.-smoothstep(.01,.26,age))*(.55+fx.y*.45);
-  smoke*=.74+.44*cloud+.1*uv.y;
+  smoke+=scattered;
+  smoke*=.65+.54*cloud+.16*uv.y;
   col=vec4(rearGrade(smoke)*alpha,alpha);
   return;
 }

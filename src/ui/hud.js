@@ -1,7 +1,7 @@
 'use strict';
 
 function createDashboard(
-  { session, taxi, trafficState, bonus, camera, trip, weather, career, sunrise },
+  { session, taxi, trafficState, bonus, camera, trip, weather, career, sunrise, patrol },
   fares,
   races,
   mirrorImage,
@@ -27,7 +27,30 @@ function createDashboard(
       : Math.round(meters) + metersUnit;
   }
 
+  function pursuitStatus() {
+    const alert = $('pursuit');
+    alert.hidden = !patrol || (!patrol.car && patrol.warning < 0.6);
+    if (alert.hidden) return;
+    let message = localize('РАДАР  ·  Сбавь до 115', 'RADAR  ·  Slow to 115');
+    let progress = patrol.warning / 3;
+    if (patrol.car) {
+      message = localize('ПОГОНЯ  ·  ', 'PURSUIT  ·  ') + distanceLabel(patrol.distance);
+      progress = 1 - clamp(patrol.distance / 95);
+      if (patrol.escaping) {
+        message = localize('УХОДИШЬ  ·  ', 'ESCAPING  ·  ') + Math.ceil(3 - patrol.escaping) + secondsUnit;
+        progress = patrol.escaping / 3;
+      } else if (patrol.stopped) {
+        message = localize('ОСТАНОВКА  ·  ', 'PULLING OVER  ·  ') + Math.ceil(2.4 - patrol.stopped) + secondsUnit;
+        progress = patrol.stopped / 2.4;
+      }
+    }
+    text(alert.firstElementChild, message);
+    alert.classList.toggle('escaping', patrol.escaping > 0);
+    alert.lastElementChild.style.transform = 'scaleX(' + progress + ')';
+  }
+
   function tools() {
+    pursuitStatus();
     $('stopwatch').hidden = !sunrise.active;
     if (sunrise.active) {
       const left = Math.ceil(sunrise.remaining);
@@ -274,11 +297,29 @@ function createDashboard(
     g.stroke();
     g.clip();
     g.rotate(-taxi.yaw);
-    let sc = session.race ? 0.97 : lerp(2.42, 1.06, clamp(d / 290));
+    let sc = session.race || patrol?.car ? 0.97 : lerp(2.42, 1.06, clamp(d / 290));
     g.scale(sc, -sc);
     g.translate(-taxi.x, -taxi.z);
     g.lineJoin = 'round';
     g.lineCap = 'round';
+    const blockX = Math.floor((taxi.x - warp(taxi.z)) / 128);
+    const blockZ = Math.floor(taxi.z / 128);
+    g.beginPath();
+    for (let i = blockX - 2; i <= blockX + 2; i++) {
+      for (let j = blockZ - 2; j <= blockZ + 2; j++) {
+        const yard = Roads.courtyard(i, j);
+        if (!yard) continue;
+        g.moveTo(yard.west, yard.z);
+        g.lineTo(yard.east, yard.z);
+        g.moveTo(yard.x, yard.south);
+        g.lineTo(yard.x, yard.north);
+        g.fillStyle = '#37485b';
+        g.fillRect(yard.x - 12, yard.z - 12, 24, 24);
+      }
+    }
+    g.lineWidth = 6;
+    g.strokeStyle = '#7798b4';
+    g.stroke();
     for (let i = -2; i <= 2; i++) {
       let u = (Math.round((taxi.x - warp(taxi.z)) / 128) + i) * 128,
         v = (Math.round(taxi.z / 128) + i) * 128;
@@ -362,6 +403,17 @@ function createDashboard(
       g.lineWidth = 3 / sc;
       g.strokeStyle = '#fff0db';
       g.stroke();
+    }
+    if (patrol?.car) {
+      const { x, z, yaw } = patrol.car;
+      g.translate(x, z);
+      g.rotate(-yaw);
+      g.fillStyle = '#0c101c';
+      g.fillRect(-8, -9, 16, 20);
+      g.fillStyle = '#ff5345';
+      g.fillRect(-6, -7, 6, 15);
+      g.fillStyle = '#5cafff';
+      g.fillRect(0, -7, 6, 15);
     }
     g.restore();
     g.save();

@@ -82,12 +82,20 @@ const Transmission = (() => {
     return thrust * car.driveLoad;
   }
 
-  // AEVehicleAudioEntity uses the full gear range, not the earlier shift
-  // threshold used by engine inertia. This drives sound only.
-  function updateRPM(car, grounded, dt) {
+  function updateRPM(car, grounded, dt, arcade) {
     const { ratios, reverseLimit } = car.handling;
-    const { down, end } = ratios[car.gear];
+    const { down, up, end } = ratios[car.gear];
     const speed = abs(VehicleBody.forwardSpeed(car));
+    if (arcade) {
+      // The converter can slip at launch. Once coupled, RPM follows the gear
+      // ratio all the way through an upshift, including the drop in revs.
+      const coupled = 5480 * speed / (car.gear ? up : reverseLimit);
+      const launch = 890 + 1260 * car.throttle;
+      const rpm = grounded ? max(launch, coupled + 460 * car.throttle) : 890 + 5710 * car.throttle;
+      car.engineRPM = lerp(car.engineRPM, min(7040, rpm), 1 - Math.exp(-dt * (grounded ? 15 : 6)));
+      return;
+    }
+    // Classic AEVehicleAudioEntity uses the full range of the current gear.
     const ratio = car.gear ? (speed - down) / (end - down) : speed / reverseLimit;
     const revs = grounded ? clamp(ratio) : clamp(car.revs);
     const rpm = 890 + 5180 * revs + car.throttle * (310 + 1080 * car.wheelSpin);

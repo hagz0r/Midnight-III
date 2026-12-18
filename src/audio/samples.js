@@ -4,7 +4,7 @@
 // The sample rate is fixed so their pitch and timbre do not depend on the device.
 function createSampleBank(ac) {
   const { TAU, rng } = GameMath;
-  const { sin, exp, abs, max, floor } = Math;
+  const { sin, cos, exp, abs, max, floor } = Math;
   const random = rng(217);
   const noise = () => 2 * random() - 1;
   const rate = 24000;
@@ -26,14 +26,46 @@ function createSampleBank(ac) {
   // Four cylinders at 2400 rpm fire 80 times per second. Vary their
   // amplitudes and valve timing slightly over an integer number of cycles.
   const cylinders = [1, 0.84, 0.95, 0.71];
+  function combustionCycles(t) {
+    return 80 * t + 0.026 * sin(TAU * 3 * t) + 0.012 * sin(TAU * 9.5 * t);
+  }
   make('engine', 2, (t) => {
-    const cycles = 80 * t + 0.026 * sin(TAU * 3 * t) + 0.012 * sin(TAU * 9.5 * t);
+    const cycles = combustionCycles(t);
     const phase = TAU * cycles;
     const pulse = cycles - floor(cycles);
-    const combustion = cylinders[floor(cycles) % 4] * exp(-4.4 * pulse);
-    const exhaust = sin(phase) + 0.58 * sin(2 * phase) + 0.32 * sin(3 * phase);
-    const valve = 0.31 * sin(7 * phase) + 0.19 * sin(11 * phase) + 0.38 * noise();
-    return combustion * (exhaust + valve) + 0.19 * sin(phase / 2) + 0.08 * sin(phase / 4);
+    const firing = cylinders[floor(cycles) % 4];
+    const exhaust = sin(phase) + 0.42 * sin(2 * phase) + 0.22 * sin(3 * phase);
+    const valve = exp(-7 * pulse) * (0.32 * sin(9 * phase) + 0.15 * noise());
+    return firing * (exhaust + valve) + 0.42 * sin(phase / 2) + 0.21 * sin(phase / 4);
+  });
+  // The intake opens a fraction of a firing interval after each exhaust pulse.
+  // Keep the crank speed identical so the two layers stay locked as revs change.
+  make('intake', 2, (t) => {
+    const cycles = combustionCycles(t) + 0.78;
+    const phase = TAU * cycles;
+    const breath = 0.5 - 0.5 * cos(phase);
+    const throat = sin(2 * phase) + 0.64 * sin(3 * phase) + 0.42 * sin(5 * phase);
+    return cylinders[floor(cycles) % 4] * breath * (throat + 0.68 * noise());
+  });
+  make('shift', 0.22, (t) => {
+    const latch = exp(-124 * abs(t - 0.012)) * (0.62 * noise() + sin(TAU * 415 * t));
+    const clutch = max(0, t - 0.052);
+    return latch + exp(-28 * clutch) * sin(TAU * (107 * clutch - 122 * clutch ** 2));
+  });
+  make('damper', 0.34, (t) => {
+    const travel = sin(TAU * (95 * t - 109 * t * t)) + 0.38 * sin(TAU * 154 * t);
+    return exp(-16 * t) * travel + 0.54 * noise() * exp(-62 * t);
+  });
+  make('break', 0.68, (t) => {
+    const snap = exp(-48 * t) * (noise() + 0.47 * sin(TAU * 132 * t));
+    const ring = exp(-7.5 * t) * (sin(TAU * 773 * t) + 0.53 * sin(TAU * 1967 * t));
+    const pieces = exp(-61 * abs(t - 0.12)) + 0.54 * exp(-71 * abs(t - 0.31));
+    return snap + 0.45 * ring + pieces * (0.67 * noise() + 0.26 * sin(TAU * 2624 * t));
+  });
+  make('siren', 2, (t) => {
+    // Integrate a 620–1180 Hz sweep over a complete, seamless two-second cycle.
+    const phase = TAU * (900 * t - 89 * sin(Math.PI * t));
+    return sin(phase) + 0.26 * sin(2 * phase) + 0.08 * sin(3 * phase);
   });
   let tyre = 0;
   let road = 0;
@@ -43,10 +75,11 @@ function createSampleBank(ac) {
     road += 0.034 * (tyre - road);
     return 3.5 * road + tyre + 0.18 * grain;
   });
-  make('rubber', 1.5, (t) => {
-    const phase = TAU * (815.333333 * t + 0.86 * sin(TAU * 16 * t) + 0.28 * sin(TAU * 48 * t));
-    const grip = 0.47 + 0.24 * sin(TAU * 8 * t) + 0.27 * sin(TAU * 6 * t);
-    return grip * (sin(phase) + 0.43 * sin(2 * phase)) + 0.74 * noise();
+  make('rubber', 2, (t) => {
+    const phase = TAU * (814 * t + 0.82 * sin(TAU * 16 * t) + 0.28 * sin(TAU * 48 * t));
+    const shoulder = TAU * (926 * t + 0.71 * sin(TAU * 21 * t));
+    const grip = 0.5 + 0.21 * sin(TAU * 8 * t) + 0.26 * sin(TAU * 6.5 * t);
+    return grip * (sin(phase) + 0.55 * sin(shoulder)) + 1.15 * noise();
   });
   let mist = 0;
   make('rain', 3, () => {

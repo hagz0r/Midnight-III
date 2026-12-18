@@ -1,7 +1,7 @@
 'use strict';
 
 function createLifecycle(
-  { taxi, camera, session, trip, weather, trafficState, career, sunrise },
+  { taxi, camera, session, trip, weather, trafficState, career, sunrise, patrol, street },
   audio,
   fares,
   rewards,
@@ -31,6 +31,10 @@ function createLifecycle(
     camera.camYaw = taxi.yaw;
     camera.cut = true;
     session.events.length = 0;
+    session.hornAt = -10;
+    taxi.dents.fill(0);
+    patrol?.reset();
+    street?.reset();
     VehiclePhysics.resetMotion(taxi);
     camera.view = camera.tilt = 0;
     taxi.nitro = 1;
@@ -85,6 +89,7 @@ function createLifecycle(
         ? localize('Отменить заезд · G', 'Cancel race · G')
         : localize('Ночной заезд · G', 'Night race · G');
       $('trafficOn').disabled = practice || sunrise.active;
+      $('patrols').disabled = practice || sunrise.active || !session.trafficOn;
       $('unlimited').disabled = $('reset').disabled = sunrise.active;
       $('pick').disabled = practice || !!session.race || trip.riding || !!trip.boarding || !!trip.leaving || session.rewinding || sunrise.active;
       $('pick').textContent = trip.onDuty

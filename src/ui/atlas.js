@@ -58,7 +58,7 @@ function drawPracticeMap(g, park, taxi, mini) {
   g.restore();
 }
 
-function createAtlas({ taxi, session, trip, weather }, fares, races, togglePause) {
+function createAtlas({ taxi, session, trip, weather, patrol }, fares, races, togglePause) {
   const { warp, span, districtNo, dimRoad, fork } = Roads;
   const { names } = Districts;
   const { pathTo } = fares;
@@ -72,7 +72,9 @@ function createAtlas({ taxi, session, trip, weather }, fares, races, togglePause
     $('atlasLegend').textContent = session.practice
       ? localize('Радиус кругов ', 'Circle radius ') + session.practice.radius +
         localize(' м　 ·　 U  На старт', ' m　 ·　 U  Reset')
-      : localize('Север ↑　 Светлые улицы освещены лучше', 'North ↑　 Brighter streets have better lighting');
+      : wideMap
+        ? localize('Север ↑　 Светлые улицы освещены лучше', 'North ↑　 Brighter streets have better lighting')
+        : localize('Север ↑　 Голубые линии — проезды через парковки', 'North ↑　 Blue lines mark parking shortcuts');
     if (session.practice) {
       $('atlasInfo').textContent = localize('Дрифт-площадка', 'Drift park') + '  /  ' + names[weather.region];
       return drawPracticeMap(g, session.practice, taxi, false);
@@ -111,6 +113,20 @@ function createAtlas({ taxi, session, trip, weather }, fares, races, togglePause
         let X = U(u * 128),
           Y = V(v * 128),
           L = 64 * scale;
+        const yard = !wideMap && Roads.courtyard(u, v);
+        if (yard) {
+          const entry = U(yard.x - (warp(yard.north) + warp(yard.south)) / 2);
+          g.beginPath();
+          g.moveTo(X, V(yard.z));
+          g.lineTo(X + 2 * L, V(yard.z));
+          g.moveTo(entry, Y);
+          g.lineTo(entry, Y - 2 * L);
+          g.lineWidth = 3.5;
+          g.strokeStyle = '#80bada';
+          g.stroke();
+          g.fillStyle = '#80bada';
+          g.fillRect(entry - 5, V(yard.z) - 5, 10, 10);
+        }
         for (let dir of [0, 1]) {
           let dark = dimRoad(u, v, dir);
           g.beginPath();
@@ -168,6 +184,14 @@ function createAtlas({ taxi, session, trip, weather }, fares, races, togglePause
       g.lineWidth = 3;
       g.strokeStyle = '#fff';
       g.stroke();
+    }
+    if (patrol?.car) {
+      const car = patrol.car;
+      const px = U(car.x - warp(car.z)), py = V(car.z);
+      g.fillStyle = '#ff5345';
+      g.fillRect(px - 10, py - 7, 10, 14);
+      g.fillStyle = '#5cafff';
+      g.fillRect(px, py - 7, 10, 14);
     }
     g.save();
     g.translate(U(a), V(b));

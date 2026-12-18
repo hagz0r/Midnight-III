@@ -71,7 +71,7 @@ const VehicleCollision = (() => {
     const rub = !body.friction && (moving(body) || body.up[2] <= 0.3);
     let count = 0,
       peak = 0;
-    let direction;
+    let direction, contact;
     for (const { point, normal, materialA, materialB } of points) {
       const speed = speedAt(body, point);
       const closing = -dot(speed, normal);
@@ -88,6 +88,7 @@ const VehicleCollision = (() => {
       if (closing > peak) {
         peak = closing;
         direction = normal;
+        contact = point;
       }
     }
     if (!count) return;
@@ -99,7 +100,7 @@ const VehicleCollision = (() => {
       body.friction.move = sub(body.friction.move, scale(change.move, 0.3 / points.length));
       body.friction.spin = sub(body.friction.spin, scale(change.spin, 0.3 / points.length));
     }
-    return { closing: peak * frequency, normal: direction };
+    return { closing: peak * frequency, normal: direction, contact };
   }
 
   function vehicleImpulse(body, point, normal, magnitude, retry) {
@@ -121,8 +122,7 @@ const VehicleCollision = (() => {
     const other = VehicleBody.read(vehicle);
     const { spec } = body;
     const restitution = (spec.restitution + other.spec.restitution) / 2;
-    let peak = 0,
-      direction;
+    let peak = 0, direction, contact;
     for (const { point, normal, materialA, materialB } of points) {
       const secondPoint = add(point, sub(origin, otherOrigin));
       const speed = speedAt(body, point);
@@ -141,6 +141,7 @@ const VehicleCollision = (() => {
       if (closing > peak) {
         peak = closing;
         direction = normal;
+        contact = body.npc ? secondPoint : point;
       }
     }
     if (!peak) return;
@@ -152,7 +153,7 @@ const VehicleCollision = (() => {
       const speed = add(other.move, other.friction?.move ?? [0, 0, 0]);
       vehicle.v = max(0, dot(speed, other.forward) * frequency);
     }
-    return { closing: peak * frequency, normal: direction };
+    return { closing: peak * frequency, normal: direction, contact };
   }
 
   function shift(pose, body, points, ticks) {
@@ -205,7 +206,7 @@ const VehicleCollision = (() => {
       // obstacle should register a second impact against the passenger's fare.
       if (!obstacle && frame.up[2] > 0.92 && normal[2] > 0.92) continue;
       const sign = body.npc ? -1 : 1;
-      if (closing > (mobile ? 1.3 : 2.5)) dent(closing, sign * normal[0], sign * normal[1]);
+      if (closing > (mobile ? 1.3 : 2.5)) dent(closing, sign * normal[0], sign * normal[1], result.contact);
     }
     body.move = atContact.move;
     body.spin = atContact.spin;

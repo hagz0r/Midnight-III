@@ -41,13 +41,26 @@ function createRewards({ bonus, taxi, session }, audio) {
     const caption = chain > 1 ? localize('СЕРИЯ ×', 'STREAK ×') + chain : localize('ОБГОН', 'OVERTAKE');
     chargeBy(0.102 + 0.037 * chain, caption);
   }
-  function dent(f, nx, nz) {
+  function dent(f, nx, nz, contact) {
     if (f < 1.3) return;
     cancelDrift();
     if (session.time - bonus.bump < 0.55) return;
     const side = nx * Math.cos(taxi.yaw) - nz * Math.sin(taxi.yaw);
     const frontal = -nx * Math.sin(taxi.yaw) - nz * Math.cos(taxi.yaw);
-    session.events.push({ type: 'impact', impulse: f, side, frontal });
+    session.events.push({ type: 'impact', impulse: f, side, frontal, contact });
+    if (f > 3 && contact) {
+      const [x, z] = contact;
+      const c = Math.cos(taxi.yaw), s = Math.sin(taxi.yaw);
+      const across = clamp((x * c - z * s) * 0.85 - side * 0.32, -1, 1);
+      const along = clamp((x * s + z * c) * 0.36 + frontal * 0.32, -1, 1);
+      const crush = clamp((f - 3) / 22);
+      // Rewind frames retain the preceding array until the next impact.
+      taxi.dents = taxi.dents.map((before, i) => {
+        const lateral = i % 2 ? across : -across;
+        const end = i < 2 ? along : -along;
+        return clamp(before + crush * clamp(0.82 + lateral * 0.72) * clamp(0.61 + end * 0.6));
+      });
+    }
     chain = corner = 0;
     chainAt = -30;
     bonus.bump = session.time;

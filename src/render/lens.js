@@ -2,8 +2,8 @@
 
 // Material IDs are also used by the optics shader. The lens holds only local
 // surface detail. Refraction samples the live scene in the normal post pass.
-function createLensSurface({ weather, camera, art, session }, gl, program) {
-  const { rnd, smooth, clamp } = GameMath;
+function createLensSurface({ weather, camera, art, session, taxi }, gl, program) {
+  const { rnd, smooth, clamp, sub } = GameMath;
   const water = 1,
     mud = 2,
     snow = 3,
@@ -24,6 +24,13 @@ function createLensSurface({ weather, camera, art, session }, gl, program) {
     gl.vertexAttribDivisor(i, 1);
   }
   const aspectLocation = gl.getUniformLocation(program, 'aspect');
+  const cabinLocation = gl.getUniformLocation(program, 'cabin');
+  const planeLocation = gl.getUniformLocation(program, 'pane');
+  const glass = windscreen(taxi.handling);
+  const blade = new Float32Array([1, 0, glass.height[1] / glass.length, glass.height[2] / glass.length]);
+  let cabin = false;
+  let sweep = 0;
+  let rest = 0.9;
   let aspect;
   let drops = [];
   let wait = 0;
@@ -39,13 +46,14 @@ function createLensSurface({ weather, camera, art, session }, gl, program) {
     let u = rnd(),
       v = rnd();
     const seed = rnd();
-    const edge = kind !== water || seed > 0.6;
+    const edge = kind !== water || (!cabin && seed > 0.6);
     if (edge) u = (side || (u > 0.5 ? 1 : -1)) > 0 ? 0.81 + 0.19 * rnd() : rnd() * 0.19;
-    else if (Math.abs(u - 0.5) < 0.24 && Math.abs(v - 0.5) < 0.23) v = 0.76 + rnd() * 0.24;
+    else if (!cabin && Math.abs(u - 0.5) < 0.24 && Math.abs(v - 0.5) < 0.23) v = 0.76 + rnd() * 0.24;
     let radius = 0.003 + seed ** 3 * 0.019;
     if (kind === condensation) radius = 0.07 + 0.12 * seed;
     if (kind === snow) radius = 0.009 + 0.012 * seed;
     if (kind === dust) radius = 0.003 + 0.005 * seed;
+    if (cabin && kind === water) radius *= 0.72;
     const life = kind === snow ? 2 + rnd() * 2 : 3.2 + rnd() * 5;
     drops.push({
       kind,
@@ -63,6 +71,65 @@ function createLensSurface({ weather, camera, art, session }, gl, program) {
     });
   }
 
+  // The pane is projected once per frame. Every bead then moves with the
+  // physical windscreen through a bend, a jump or a glance to the side.
+  function projectGlass({ eye, rt, up, fw, zoom }) {
+    const frame = VehicleBody.axes(taxi);
+    const [x, y, z] = glass.foot;
+    const pivot = VehicleBody.attachment(taxi, frame, x, z, y - taxi.handling.originHeight);
+    const vertical = VehicleBody.offset(frame, 0, glass.height[2], glass.height[1]);
+    const { dot } = VehicleBody;
+    const project = (v) => [dot(v, rt) * zoom / aspect, dot(v, up) * zoom, dot(v, fw)];
+    gl.uniformMatrix3fv(planeLocation, false, [
+      ...project([frame.right[0], frame.right[2], frame.right[1]]),
+      ...project([vertical[0], vertical[2], vertical[1]]),
+      ...project(sub(pivot, eye)),
+    ]);
+  }
+
+  function parkWipers() {
+    sweep = 0;
+    rest = 0.9;
+    blade[0] = 1;
+    blade[1] = 0;
+  }
+
+  function clear() {
+    drops = [];
+    wait = 0;
+    parkWipers();
+  }
+
+  function wipe(dt) {
+    const wet = Math.max(weather.rain, weather.snow * 0.48);
+    if (wet > 0.08) rest -= dt;
+    if (!sweep && rest > 0) return;
+    const previous = sweep;
+    sweep = Math.min(1, sweep + dt * 0.97);
+    const angleAt = (t) => 0.745 * (1 - Math.cos(t * 2 * Math.PI));
+    const angle = angleAt(sweep);
+    blade[0] = Math.cos(angle);
+    blade[1] = Math.sin(angle);
+    const from = Math.min(angleAt(previous), angle) - 0.022;
+    const to = (previous < 0.5 && sweep >= 0.5 ? angleAt(0.5) : Math.max(angleAt(previous), angle)) + 0.022;
+    // Cover the entire swept arc between frames, including a change of direction.
+    for (const drop of drops) {
+      if (drop.kind !== water && drop.kind !== snow) continue;
+      const x = (drop.u - 0.5) * (1.64 - 0.27 * drop.v);
+      const y = drop.v * glass.length;
+      for (const pivot of glass.pivots) {
+        const radius = Math.hypot(x - pivot, y);
+        if (radius < glass.inner || radius > glass.outer) continue;
+        const theta = Math.atan2(y, x - pivot);
+        if (theta >= from && theta <= to) drop.fade = 0;
+      }
+    }
+    if (sweep === 1) {
+      sweep = 0;
+      rest = 0.36 + 0.73 * (1 - camera.speed) + 1.31 * (1 - clamp(wet));
+    }
+  }
+
   function update(dt) {
     const { profile, rain, snow: flakes, mono, summer } = weather;
     const amount = profile.lensDroplets;
@@ -75,12 +142,12 @@ function createLensSurface({ weather, camera, art, session }, gl, program) {
       const edge = -Math.sign(event.side) || (rnd() > 0.5 ? 1 : -1);
       for (let i = 0; i < 4; i++) spawn(kind, edge);
     }
-    const rainRate = rain * (6 + speed * 7);
+    const rainRate = rain * (cabin && !reduced ? 52 + speed * 42 : 6 + speed * 7);
     const snowRate = flakes * (3 + speed * 4);
     const rate = (rainRate + snowRate + (mono * weather.gust + summer * 0.24) * 2) * amount;
     wait -= dt * rate;
-    if (rate > 0 && wait <= 0) {
-      wait = 0.19 + rnd() * 1.4;
+    while (rate > 0 && wait <= 0) {
+      wait += 0.19 + rnd() * 1.4;
       if (region === 0) spawn(water);
       if (region === 4) spawn(rnd() < 0.22 ? condensation : snow);
       if (region === 5 || region === 7) spawn(dust);
@@ -94,14 +161,17 @@ function createLensSurface({ weather, camera, art, session }, gl, program) {
         drop.radius *= 0.7;
       }
       if (drop.kind === water) {
-        const run = smooth((drop.radius - 0.01) * 78) * smooth(drop.age - 0.45);
+        const run = cabin
+          ? smooth((drop.radius - 0.004) * 144) * smooth((drop.age - 0.14) * 2.4)
+          : smooth((drop.radius - 0.01) * 78) * smooth(drop.age - 0.45);
         const drive = reduced ? 0 : 0.17 * speed + Math.max(0, camera.acceleration) * 0.6;
         drop.du = (drop.u - 0.5) * drive - camera.turn * 0.035 * run;
-        drop.dv = (drop.v - 0.5) * drive - run * 0.19 - 0.003;
+        drop.dv = (drop.v - 0.5) * drive - run * (cabin ? 0.34 : 0.19) - 0.003;
       }
       drop.u += dt * drop.du;
       drop.v += dt * drop.dv;
     }
+    if (cabin && amount && !reduced) wipe(dt);
     drops = drops.filter(
       (d) => d.age < d.life && d.fade > 0 && d.v > -d.radius && d.v < 1 + d.radius && d.u > 0 && d.u < 1,
     );
@@ -122,7 +192,14 @@ function createLensSurface({ weather, camera, art, session }, gl, program) {
     }
   }
 
-  function render(dt) {
+  function render(dt, view) {
+    if (camera.shooting && cabin) return false;
+    const driver = camera.mode === 3;
+    if (cabin !== driver) {
+      cabin = driver;
+      clear();
+    }
+    if (cabin && (art.options.reducedMotion || !weather.profile.lensDroplets)) parkWipers();
     if (dt > 0) update(dt);
     if (!drops.length || !weather.profile.lensDroplets) return false;
     let index = 0;
@@ -141,6 +218,8 @@ function createLensSurface({ weather, camera, art, session }, gl, program) {
     target.begin();
     gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
     gl.useProgram(program);
+    gl.uniform1i(cabinLocation, cabin);
+    if (cabin) projectGlass(view);
     gl.uniform1f(aspectLocation, aspect);
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -149,14 +228,7 @@ function createLensSurface({ weather, camera, art, session }, gl, program) {
     target.end();
     return true;
   }
-  return {
-    resize,
-    render,
-    clear() {
-      drops = [];
-      wait = 0;
-    },
-  };
+  return { resize, render, blade, clear };
 }
 
 function createLensProgram(prog) {
@@ -165,13 +237,23 @@ function createLensProgram(prog) {
     layout(location=0) in vec4 shape;
     layout(location=1) in vec4 life;
     uniform float aspect;
+    uniform bool cabin;
+    uniform mat3 pane;
     out vec2 local;
     flat out vec4 detail;
     flat out float kind;
     void main() {
       local = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.;
-      vec2 size = shape.z * vec2(1./aspect, 1.+min(.75,abs(life.w)*3.));
-      gl_Position = vec4((shape.xy + local*size)*2.-1.,0.,1.);
+      vec2 center=shape.xy*2.-1.;
+      vec2 size = 2.*shape.z * vec2(1./aspect, 1.+min(.53,abs(life.w)*2.));
+      if(cabin){
+        vec3 clip=pane*vec3((shape.x-.5)*(1.64-.27*shape.y),shape.y,1.);
+        center=clip.xy/max(.1,clip.z);
+        size*=clamp(.65/max(.1,clip.z),.43,1.51);
+        if(clip.z<.15 || shape.y<.29 || shape.y>.93) size=vec2(0.);
+      }
+      if(shape.w==1.)local.y+=(local.y-sign(life.w))*min(2.,abs(life.w)*6.);
+      gl_Position = vec4(center + local*size,0.,1.);
       detail = life;
       kind = shape.w;
     }`,
@@ -187,6 +269,13 @@ function createLensProgram(prog) {
       float noise = sin(3.*angle) + .4*cos(7.*angle+detail.y);
       float edge = r + noise*(kind==1.?.047:.093)*r;
       float a = 1.-smoothstep(.77, .98, edge);
+      if(kind==1. && p.y*detail.w<0.) {
+        float tail=abs(p.y)/(1.+min(4.,abs(detail.w)*12.));
+        float groove=p.x+.09*sin(detail.y*17.+p.y*1.8);
+        float trace=(1.-smoothstep(.03,.24,abs(groove)))*(1.-smoothstep(.08,.98,tail));
+        a=max(a,trace*.62);
+        if(r>.93)p=vec2(clamp(groove*3.,-.8,.8),.31);
+      }
       if(kind==3.) {
         float arms = 1.-smoothstep(.06,.19,abs(sin(3.*angle))*r);
         float melt = smoothstep(.34,.7,detail.z);

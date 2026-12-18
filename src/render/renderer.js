@@ -6,7 +6,7 @@ function createRenderer(
   gl,
   programs,
   cityTiles,
-  drawActors,
+  actors,
   particles,
   surface,
 ) {
@@ -15,6 +15,18 @@ function createRenderer(
   const { lerp, cross, sq } = GameMath;
   const { min, max, exp, sin, cos } = Math;
   const { lanterns, near } = cityTiles;
+  const lampPositions = new Float32Array(10 * 3);
+  const beacons = new Float32Array(12 * 3);
+  const neons = new Float32Array(12 * 3);
+  const signPlanes = new Float32Array(12 * 4);
+  const signTiles = new Float32Array(12 * 2);
+  const rearImage = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE7);
+  gl.bindTexture(gl.TEXTURE_2D, rearImage);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  let rearAvailable = false;
+  let mirrorWidth, mirrorHeight;
   let stage = 0,
     baseLights = 0;
   let lastQuality = art.options.quality;
@@ -91,6 +103,12 @@ function createRenderer(
     gl.viewport(0, 0, cv.width, cv.height);
     surface.resize(cv.width, cv.height);
     light.resize(cv.width / 2, cv.height / 2);
+    mirrorWidth = max(1, Math.round(cv.width * 0.34));
+    mirrorHeight = max(1, Math.round(min(cv.height * 0.12, mirrorWidth * 0.238)));
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D, rearImage);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, mirrorWidth, mirrorHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    rearAvailable = false;
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, film);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cv.width, cv.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
@@ -105,12 +123,13 @@ function createRenderer(
       if (qualityChanged) pixelBudget = Infinity;
       resize();
     }
-    const hasSurface = surface.render(dt);
     if (camera.shooting || session.paused) trafficState.flow = trafficState.flow.slice(0, baseLights);
     baseLights = trafficState.flow.length;
     stage = lerp(stage, session.running ? 1 : 0, 1 - exp(-dt * 2.8));
     let aspect = cv.height / cv.width;
-    let { eye, fw, rt, up, ox, oz, pitch, zoom } = cameraView(camera, taxi, stage, session.time, 1 / aspect);
+    const view = cameraView(camera, taxi, stage, session.time, 1 / aspect, near);
+    const hasSurface = surface.render(dt, view);
+    let { eye, fw, rt, up, ox, oz, pitch, zoom } = view;
     let rearView = false;
     function setup(p) {
       gl.useProgram(p);
@@ -145,35 +164,43 @@ function createRenderer(
         art.preview ? camera.speed * taxi.handling.speedLimit : taxi.speed,
       );
     }
+    function lighting() {
+      const dd = (p) => sq(p[0] - taxi.x - ox * 10) + sq(p[2] - taxi.z - oz * 10);
+      lanterns.sort((a, b) => dd(a) - dd(b));
+      lampPositions.fill(-922);
+      for (let i = 0; i < min(10, lanterns.length); i++) lampPositions.set(lanterns[i], i * 3);
+      gl.uniform3fv(loc(solid, 'lamps[0]'), lampPositions);
+      const choices = near
+        .flatMap((t) => t.lamps)
+        .concat(trafficState.vehicleLights)
+        .sort((a, b) => dd(a[0]) - dd(b[0]));
+      beacons.fill(-922);
+      signPlanes.fill(0);
+      for (let i = 0; i < min(12, choices.length); i++) {
+        const [position, color, sign] = choices[i];
+        beacons.set(position, i * 3);
+        neons.set(color, i * 3);
+        if (!sign || rearView || art.options.quality === 'low') continue;
+        const [angle, width, height, index] = sign;
+        signPlanes.set([cos(angle), -sin(angle), 1 / width, 1 / height], 4 * i);
+        signTiles.set([(index - 1) % 8, Math.floor((index - 1) / 8)], 2 * i);
+      }
+      gl.uniform3fv(loc(solid, 'beacons[0]'), beacons);
+      gl.uniform3fv(loc(solid, 'neons[0]'), neons);
+      gl.uniform4fv(loc(solid, 'signPlane[0]'), signPlanes);
+      gl.uniform2fv(loc(solid, 'signTile[0]'), signTiles);
+      gl.uniform1f(loc(solid, 'rain'), rearView || art.options.reducedMotion ? 0 : weather.rain);
+    }
     function scene(rear) {
       rearView = rear;
       gl.clear(gl.DEPTH_BUFFER_BIT | gl.COLOR_BUFFER_BIT);
       gl.enable(gl.DEPTH_TEST);
       setup(solid);
-      let dd = (p) => sq(p[0] - taxi.x - ox * 10) + sq(p[2] - taxi.z - oz * 10);
-      lanterns.sort((a, b) => dd(a) - dd(b));
-      gl.uniform3fv(loc(solid, 'lamps[0]'), lanterns.slice(0, 10).flat());
-      let choices = near
-        .flatMap((t) => t.lamps)
-        .concat(trafficState.vehicleLights)
-        .sort((a, b) => dd(a[0]) - dd(b[0]))
-        .slice(0, 12);
-      while (choices.length < 12)
-        choices.push([
-          [0, -922, 0],
-          [0, 0, 0],
-        ]);
-      gl.uniform3fv(
-        loc(solid, 'beacons[0]'),
-        choices.flatMap((v) => v[0]),
-      );
-      gl.uniform3fv(
-        loc(solid, 'neons[0]'),
-        choices.flatMap((v) => v[1]),
-      );
+      lighting();
       const park = session.practice;
       gl.uniform3f(loc(solid, 'practice'), park?.z ?? 0, park?.radius ?? 0, park?.halfSize ?? 0);
       gl.uniform1f(loc(solid, 'steer'), taxi.steer);
+      if (camera.mode === 3 && !rear) gl.uniform4fv(loc(solid, 'wiperAxis'), surface.blade);
       gl.uniform1f(loc(solid, 'airHeight'), taxi.airHeight || 0);
       gl.uniform1i(loc(solid, 'phantom'), session.phantom && !camera.showcase && !art.preview ? 1 : 0);
       gl.uniform1f(loc(solid, 'available'), !park && trip.onDuty && !trip.riding ? 1 : 0);
@@ -197,9 +224,22 @@ function createRenderer(
       gl.uniform1i(loc(solid, 'role'), 0);
 
       gl.uniform1i(loc(solid, 'pine'), 1);
+      gl.uniform1i(loc(solid, 'gauges'), 6);
+      gl.uniform1i(loc(solid, 'rearImage'), 7);
+      gl.uniform1i(loc(solid, 'rearAvailable'), rearAvailable && camera.mirrorOn);
       gl.uniform4fv(loc(solid, 'flash'), particles.flash);
       gl.uniform1i(loc(solid, 'vehicle'), 0);
       const visible = near.filter((t) => park || (t.X - eye[0]) * ox + (t.Z - eye[2]) * oz > -91);
+      // Sphere against the side planes of the current view, including mirror
+      // and portrait aspect ratios. The cab itself always gets drawn.
+      const lensX = zoom * aspect;
+      const margin = Math.hypot(lensX, 1);
+      function inView(x, y, z, radius) {
+        const dx = x - eye[0], dy = y - eye[1], dz = z - eye[2];
+        const depth = dx * fw[0] + dy * fw[1] + dz * fw[2];
+        const side = dx * rt[0] + dy * rt[1] + dz * rt[2];
+        return depth > -radius && Math.abs(side * lensX) < depth + radius * margin;
+      }
       const distance = (t) => sq(t.X - eye[0]) + sq(t.Z - eye[2]);
       visible.sort((a, b) => distance(a) - distance(b));
       // Occlude hidden streets before running the expensive material and light loops.
@@ -209,15 +249,20 @@ function createRenderer(
         for (const tile of visible) tile.mesh.draw();
         gl.uniform1i(loc(solid, 'depthOnly'), 0);
         gl.colorMask(true, true, true, true);
-        gl.depthFunc(gl.LEQUAL);
       }
+      // The cab and dashboard cover much of the near road. Fill their depth
+      // before shading wet asphalt and the reflected lights behind them.
+      actors.drawActors(rear, inView);
+      gl.uniform1i(loc(solid, 'vehicle'), 0);
+      gl.uniform1i(loc(solid, 'role'), 0);
+      if (!rear) gl.depthFunc(gl.LEQUAL);
       gl.uniform1i(loc(solid, 'ground'), 1);
       gl.bindVertexArray(null);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       gl.uniform1i(loc(solid, 'ground'), 0);
       for (const tile of visible) tile.mesh.draw();
       gl.depthFunc(gl.LESS);
-      drawActors(rear);
+      actors.drawTracks();
       // The sky sits at the far clipping plane. Draw it after all opaque
       // geometry so the GPU skips clouds and skyline behind buildings.
       gl.depthFunc(gl.LEQUAL);
@@ -233,6 +278,7 @@ function createRenderer(
       }
     }
     scene(false);
+    rearAvailable = false;
     if (
       session.running &&
       !session.hidden &&
@@ -241,12 +287,8 @@ function createRenderer(
       !art.preview &&
       innerWidth > 690
     ) {
-      let W = cv.width,
-        H = cv.height,
-        w = Math.round(W * 0.34),
-        h = Math.round(min(H * 0.12, w * 0.238)),
-        l = Math.round((W - w) / 2),
-        b = H - Math.round(H * 0.027) - h;
+      const left = Math.round((cv.width - mirrorWidth) / 2);
+      const bottom = cv.height - Math.round(cv.height * 0.027) - mirrorHeight;
       ox = -sin(taxi.yaw);
       oz = -cos(taxi.yaw);
       pitch = 0.052 - taxi.deckSlope * oz;
@@ -254,27 +296,34 @@ function createRenderer(
       rt = [-oz, 0, ox];
       fw = [ox * cos(pitch), -sin(pitch), oz * cos(pitch)];
       up = cross(rt, fw);
-      aspect = h / w;
+      aspect = mirrorHeight / mirrorWidth;
       zoom = 0.91 / aspect;
       gl.enable(gl.SCISSOR_TEST);
-      gl.scissor(l, b, w, h);
-      gl.viewport(l, b, w, h);
+      gl.scissor(left, bottom, mirrorWidth, mirrorHeight);
+      gl.viewport(left, bottom, mirrorWidth, mirrorHeight);
       scene(true);
+      if (camera.mode === 3) {
+        // Reuse the completed rear view in the next frame's wing mirrors.
+        gl.activeTexture(gl.TEXTURE7);
+        gl.bindTexture(gl.TEXTURE_2D, rearImage);
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, left, bottom, mirrorWidth, mirrorHeight);
+        rearAvailable = true;
+      }
       gl.disable(gl.SCISSOR_TEST);
-      gl.viewport(0, 0, W, H);
+      gl.viewport(0, 0, cv.width, cv.height);
     }
   }
   return {
     render,
     adaptResolution(fps) {
-      if (lastQuality !== 'auto' || resolutionScale <= 0.55 || fps >= 49) {
+      if (lastQuality !== 'auto' || resolutionScale <= 0.55 || fps >= 54) {
         slowSamples = 0;
         return;
       }
-      // React quickly to a full-resolution GPU bottleneck. Give temporary
-      // slowdowns three two-second samples before reallocating again.
+      // Allow a brief stall during streaming or a camera switch. Two slow
+      // samples are enough to recover during the same chase.
       slowSamples++;
-      if (slowSamples < 3 && (fps >= 43 || resolutionScale < 1)) return;
+      if (slowSamples < 2 && (fps >= 43 || resolutionScale < 1)) return;
       // About 3 ms of frame time is independent of the number of pixels.
       // Aim for 58 fps in a single step and limit the cut on a cold start.
       const ratio = max(0.7, Math.sqrt((1000 / 58 - 3) / (1000 / fps - 3)));

@@ -2,17 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-
-// Load the gameplay scripts in release order, with no browser or audio device.
-const scripts = fs.readFileSync(path.resolve(__dirname, '../PLAY3.html'), 'utf8');
-const game = vm.createContext({});
-for (const [, file] of scripts.matchAll(/<script src="(src\/.+?\.js)"><\/script>/g)) {
-  if (file === 'src/main.js') break;
-  vm.runInContext(fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8'), game, { filename: file });
-}
+const game = require('./load-game.cjs')();
 
 function drive(kit = 'stock', rain = 0) {
   const state = game.createGameState();
@@ -92,6 +82,61 @@ test('fully steered tyres roll quietly at parking speed in both directions', () 
     assert.ok(taxi.tireSlip < 0.02);
     assert.equal(taxi.sliding, 0);
   }
+});
+
+test('arcade pedals build and release progressively, including overlapping analogue triggers', () => {
+  const { taxi, step, session } = drive();
+  taxi.speed = 18;
+  step(1);
+  assert.ok(taxi.throttle > 0.25 && taxi.throttle < 0.8);
+  step(10);
+  assert.ok(taxi.throttle > 0.95);
+  session.pad = { brake: 0.08 };
+  step(5);
+  assert.ok(taxi.throttle > 0.6 && taxi.throttle < 0.95);
+  session.pad = null;
+  step(1, 'S');
+  assert.equal(taxi.throttle, 0);
+  assert.ok(taxi.brake > 0.4 && taxi.brake < 0.85);
+  step(6, 'S');
+  assert.ok(taxi.brake > 0.97);
+  step(1, '');
+  assert.ok(taxi.brake > 0 && taxi.brake < 0.5);
+  step(6, '');
+  assert.equal(taxi.brake, 0);
+  assert.equal(taxi.throttle, 0);
+});
+
+test('steering weights up at speed and pavement grip is shared between power and cornering', () => {
+  function corner(speed, keys) {
+    const { taxi, step } = drive();
+    taxi.speed = speed;
+    step(1, keys);
+    const initial = taxi.steer;
+    step(8, keys);
+    return { initial, rate: taxi.yawRate };
+  }
+  const cruise = corner(25, 'D');
+  assert.ok(cruise.initial < corner(9, 'D').initial);
+  assert.ok(corner(25, 'WD').rate < cruise.rate);
+  assert.ok(corner(25, 'W+D').rate < corner(25, 'WD').rate);
+});
+
+test('arcade gear shifts drop revs under load and move the chassis identically in all views', () => {
+  function launch(mode) {
+    const { state, taxi, step } = drive();
+    state.camera.mode = mode;
+    let before;
+    for (let frame = 0; frame < 60 && taxi.gear === 1; frame++) {
+      before = taxi.engineRPM;
+      step(1);
+    }
+    assert.equal(taxi.gear, 2);
+    step(3);
+    assert.ok(taxi.engineRPM > 2400 && taxi.engineRPM < before - 600);
+    return [taxi.speed, taxi.pitchCar, taxi.spring, taxi.z];
+  }
+  assert.deepEqual(launch(0), launch(3));
 });
 
 test('load transfers between wheels and a turning landing settles back onto all four', () => {
