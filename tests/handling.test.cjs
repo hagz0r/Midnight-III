@@ -9,6 +9,7 @@ const vm = require('node:vm');
 // Use the same classic scripts as PLAY3.html, without the DOM or WebGL.
 const context = vm.createContext({});
 for (const file of [
+  'core/locale',
   'core/math',
   'physics/body',
   'physics/surfaces',
@@ -19,6 +20,7 @@ for (const file of [
   'physics/hull',
   'physics/col-reader',
   'physics/vehicle',
+  'physics/street',
   'physics/collision',
   'physics/drift',
   'world/profiles',

@@ -20,7 +20,9 @@ function bindPhysicsFiles({ taxi, trafficState }) {
     active = files;
     reset.hidden = !Object.keys(active).length;
     const names = [files.modelName, files.matrix && 'surface.dat', files.materials && 'surfinfo.dat'];
-    status.textContent = reset.hidden ? initial : 'Подключено · ' + names.filter(Boolean).join(', ');
+    status.textContent = reset.hidden
+      ? initial
+      : localize('Подключено', 'Loaded') + ' · ' + names.filter(Boolean).join(', ');
   }
 
   load.onclick = () => picker.click();
@@ -35,13 +37,17 @@ function bindPhysicsFiles({ taxi, trafficState }) {
       const next = { ...active };
       for (const file of files) {
         const name = file.name.toLowerCase();
-        if (file.size > 16 * 1024 * 1024) throw Error('Размер файла превышает 16 МБ.');
+        if (file.size > 16 * 1024 * 1024)
+          throw Error(localize('Размер файла превышает 16 МБ.', 'File exceeds 16 MB.'));
         if (name === 'surface.dat') next.matrix = VehicleSurfaces.readLimits(await file.text());
         else if (name === 'surfinfo.dat') next.materials = VehicleSurfaces.readInfo(await file.text());
         else if (/\.(dff|col)$/.test(name)) {
           next.hull = ColReader.read(await file.arrayBuffer());
           next.modelName = file.name;
-        } else throw Error('Выбери taxi.dff, COL2/3, surface.dat или surfinfo.dat.');
+        } else throw Error(localize(
+          'Выбери taxi.dff, COL2/3, surface.dat или surfinfo.dat.',
+          'Choose taxi.dff, COL2/3, surface.dat or surfinfo.dat.',
+        ));
       }
       apply(next);
     } catch (error) {

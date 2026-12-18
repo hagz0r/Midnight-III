@@ -38,7 +38,8 @@ function createRewards({ bonus, taxi, session }, audio) {
     lastSide = side;
     chainAt = session.time;
     bonus.lastPass = session.time;
-    chargeBy(0.102 + 0.037 * chain, chain > 1 ? 'СЕРИЯ ×' + chain : 'ОБГОН');
+    const caption = chain > 1 ? localize('СЕРИЯ ×', 'STREAK ×') + chain : localize('ОБГОН', 'OVERTAKE');
+    chargeBy(0.102 + 0.037 * chain, caption);
   }
   function dent(f, nx, nz) {
     if (f < 1.3) return;
@@ -80,15 +81,17 @@ function createRewards({ bonus, taxi, session }, audio) {
     if (f > 17) playFX('rubber', 0.12, 0.85, 0.045, 0.24, pan, 2400);
   }
   function momentum(dt) {
+    if (session.rewinding || taxi.airHeight > 0) return;
     let v = abs(taxi.speed);
     const banked = drift.update(dt, taxi, session.time - bonus.bump > 0.55);
     bonus.driftText = drift.label;
     if (banked > 0) {
       session.events.push({ type: 'drift', points: banked });
       bonus.driftPoints += banked;
-      chargeBy(min(0.36, banked / 2000), 'ДРИФТ ' + banked);
+      const label = localize('ДРИФТ ', 'DRIFT ');
+      chargeBy(min(0.36, banked / 2000), label + banked);
       bonus.noteEnd = session.time + 1.6;
-      bonus.noteBonus = 'ДРИФТ +' + banked;
+      bonus.noteBonus = label + '+' + banked;
     }
 
     if (
@@ -103,7 +106,7 @@ function createRewards({ bonus, taxi, session }, audio) {
       cornerSign = Math.sign(taxi.yawRate);
       corner += abs(taxi.yawRate) * dt;
       if (corner > 0.72) {
-        chargeBy(0.138, 'ВИРАЖ');
+        chargeBy(0.138, localize('ВИРАЖ', 'CORNERING'));
         corner = 0;
       }
     } else corner = max(0, corner - dt * 1.9);
@@ -129,7 +132,10 @@ function createRewards({ bonus, taxi, session }, audio) {
         bonus.flowTime = 12;
         taxi.nitro = 1;
         taxi.nitroCooldown = 0;
-        session.hint('F L O W', 1.3);
+        const key = session.padActive ? 'B' : 'Shift';
+        const phantom = session.trafficOn && !session.practice && !session.race;
+        const prompt = localize(key + ' — сквозь машины', 'Hold ' + key + ' to phase through traffic');
+        session.hint(phantom ? 'FLOW   ·   ' + prompt : 'F L O W', 2.6);
       }
     }
     bonus.flowFX = lerp(bonus.flowFX, bonus.flowTime > 0 ? 1 : 0, 1 - exp(-dt * 3.6));

@@ -4,7 +4,8 @@
 // the block is inside a RenderWare clump's Rockstar Collision Model plugin.
 const ColReader = (() => {
   function check(condition) {
-    if (!condition) throw Error('Некорректная модель столкновений COL2/COL3.');
+    if (!condition)
+      throw Error(localize('Некорректная модель столкновений COL2/COL3.', 'Invalid COL2/COL3 collision model.'));
   }
 
   function clump(data, start, end, depth = 0) {
@@ -28,7 +29,8 @@ const ColReader = (() => {
     const string = (at, len) => String.fromCharCode(...new Uint8Array(buffer, at, len)).split('\0')[0];
     check(data.byteLength >= 8);
     const range = string(0, 3) === 'COL' ? [0, data.byteLength] : clump(data, 0, data.byteLength);
-    if (!range) throw Error('В DFF не найден блок столкновений.');
+    if (!range)
+      throw Error(localize('В DFF не найден блок столкновений.', 'The DFF file has no collision block.'));
     const [start, end] = range;
     let selected;
     for (let at = start; at + 32 <= end;) {
@@ -48,7 +50,8 @@ const ColReader = (() => {
       }
       at += length;
     }
-    if (!selected) throw Error('В сборнике COL не найдено такси.');
+    if (!selected)
+      throw Error(localize('В сборнике COL не найдено такси.', 'The COL archive has no taxi model.'));
     const { at, length, version } = selected;
     check(version === 'COL2' || version === 'COL3');
     const header = version === 'COL3' ? 120 : 108;
@@ -66,7 +69,8 @@ const ColReader = (() => {
       boxCount = u16(74),
       faceCount = u16(76);
     // Dynamic models need spheres for body vs. road and scenery contacts.
-    if (!sphereCount) throw Error('Для автомобиля нужны контактные сферы.');
+    if (!sphereCount)
+      throw Error(localize('Для автомобиля нужны контактные сферы.', 'The vehicle needs collision spheres.'));
     check(sphereCount <= 128 && boxCount <= 128 && faceCount <= 4096);
     const spheres = [],
       mesh = [];

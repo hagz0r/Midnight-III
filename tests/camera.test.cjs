@@ -8,6 +8,7 @@ const vm = require('node:vm');
 
 const context = vm.createContext({});
 for (const script of [
+  'core/locale',
   'core/math',
   'physics/body',
   'physics/surfaces',

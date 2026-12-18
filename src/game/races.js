@@ -1,6 +1,6 @@
 'use strict';
 
-function createRaces({ weather, session, trip, taxi, trafficState, camera }, audio, fares, rewards) {
+function createRaces({ weather, session, trip, taxi, trafficState, camera, sunrise }, audio, fares, rewards) {
   const { restHail } = fares;
   const { warp, delta, avenue, slope, bridgeAxis, localZ, span, arch, fork } = Roads;
   const { abs, cos, sin, hypot, PI, floor, max, min, sqrt } = Math;
@@ -11,37 +11,41 @@ function createRaces({ weather, session, trip, taxi, trafficState, camera }, aud
     return [0, 2, 3, 6].includes(weather.region);
   }
   function challenge() {
+    if (session.rewinding || taxi.airHeight > 0 || sunrise?.active) return;
     if (session.practice) {
-      session.hint('Для заезда вернись в город через Esc');
+      session.hint(localize('Для заезда вернись в город через Esc', 'Press Esc and return to the city to race'));
       return;
     }
     if (!session.trafficOn) {
-      session.hint('Для заезда включи машины в настройках');
+      session.hint(localize('Для заезда включи машины в настройках', 'Enable traffic in settings to race'));
       return;
     }
     if (session.race) {
       session.race = null;
-      restHail(20);
-      session.hint('Заезд отменён');
+      restHail(2);
+      session.hint(localize('Заезд отменён', 'Race cancelled'));
       return;
     }
     if (trip.riding || trip.boarding || trip.leaving) {
-      session.hint('Сначала высади пассажира');
+      session.hint(localize('Сначала высади пассажира', 'Drop off your passenger first'));
       return;
     }
     if (!isNight()) {
-      session.hint('Заезды проходят ночью  ·  Голливуд, Гонконг, Вегас, Япония', 4);
+      session.hint(localize(
+        'Заезды проходят ночью  ·  Голливуд, Гонконг, Вегас, Япония',
+        'Night races  ·  New Hollywood, Hong Kong, Las Vegas, Japan',
+      ), 4);
       return;
     }
     if (taxi.viaduct !== null) {
-      session.hint('Съедь с моста для старта');
+      session.hint(localize('Съедь с моста для старта', 'Drive off the bridge to start'));
       return;
     }
     let u = taxi.x - warp(taxi.z),
       v = taxi.z,
       vert = abs(cos(taxi.yaw)) > 0.707;
     if (abs(delta(vert ? u : v)) > 6.58 + avenue(Math.round((vert ? u : v) / 128))) {
-      session.hint('Сначала выровняй машину вдоль улицы');
+      session.hint(localize('Сначала выровняй машину вдоль улицы', 'Line up with the street first'));
       return;
     }
     let axis = 128 * Math.round((vert ? u : v) / 128),
@@ -76,9 +80,10 @@ function createRaces({ weather, session, trip, taxi, trafficState, camera }, aud
     taxi.nitro = 1;
     taxi.nitroCooldown = 0;
     trip.target = null;
+    trip.order = null;
     trip.subtitleTime = 0;
     taxi.yaw = camera.camYaw = taxi.heading = vert ? slope(taxi.z) + (d < 0 ? PI : 0) : PI * 0.5 * d;
-    session.hint('Ночной заезд  /  ' + session.race.dist + ' м', 1);
+    session.hint(localize('Ночной заезд', 'Night race') + '  /  ' + session.race.dist + localize(' м', ' m'), 1);
   }
   function makeCourse(r) {
     let { axis, start, vert, d } = r,
@@ -228,14 +233,17 @@ function createRaces({ weather, session, trip, taxi, trafficState, camera }, aud
         session.events.push({ type: 'victory' });
         playFX('clap', 0.26, 1.09, 0, 1.58);
       }
+      const result = won
+        ? localize('Победа  +$100', 'You win  +$100')
+        : localize('Соперник быстрее', 'Your rival wins');
       session.hint(
         missed
-          ? 'Маршрут потерян'
-          : (won ? 'Победа  +$100' : 'Соперник быстрее') + '  /  ' + t.toFixed(2) + ' с',
+          ? localize('Маршрут потерян', 'Off course')
+          : result + '  /  ' + t.toFixed(2) + localize(' с', ' s'),
         5,
       );
       session.race = null;
-      restHail(21);
+      restHail(3);
     }
   }
   function raceCars() {

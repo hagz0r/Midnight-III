@@ -1,7 +1,19 @@
 'use strict';
 
+// Junctions share one clock with the overhead signals. Hold a green wave on
+// the introductory movie-strip ride while the driver learns the controls.
+function greenSignal(time, i, j, horizontal, firstRide) {
+  if (firstRide && Roads.world(i, j) === 0 && Roads.offset(j) === 0 && Roads.offset(i) <= 3)
+    return !!horizontal;
+  const phase = GameMath.mod(time + i * 3 + j * 5, 18);
+  // Give the expressway three extra seconds while keeping both all-red gaps.
+  const priority = Number(Roads.avenue(i) === 6) - Number(Roads.avenue(j) === 6);
+  const change = 8.55 + 3 * priority;
+  return horizontal ? phase >= change + 0.85 && phase <= 17.2 : phase <= change;
+}
+
 function createTraffic(
-  { taxi, trafficState, session, trip, bonus },
+  { taxi, trafficState, session, trip, bonus, career, sunrise },
   audio,
   races,
   rewards,
@@ -10,7 +22,7 @@ function createTraffic(
   const { PI, hypot, max, sin, cos, abs, min, floor, round, sqrt } = Math;
   const { warp, slope, delta, avenue, world, dimRoad, bridgeAxis, arch, localZ, fork, roadAngle, incline } =
     Roads;
-  const { clamp, rng, mod, smooth, lerp } = GameMath;
+  const { clamp, rng, smooth, lerp } = GameMath;
   const { dent, passBonus } = rewards;
   const { isNight, racerPosition, raceCars } = races;
   const { playFX } = audio;
@@ -52,7 +64,8 @@ function createTraffic(
     const pitch = lerp(prev.pitch, a.pitch || 0, alpha);
     const lean = lerp(prev.lean, a.lean || 0, alpha);
     const height = h + 0.74;
-    trafficState.cars.push([A, B, r, id, h, pitch, a.stopping, visibility, lean, a.handling?.originHeight]);
+    const ghost = a.phased ? 1 - smooth((d - 6) / 42) : 0;
+    trafficState.cars.push([A, B, r, id, h, pitch, a.stopping, visibility, lean, a.handling?.originHeight, ghost]);
     trafficState.rumble = max(trafficState.rumble, clamp(1 - d / 14));
     let ax = sin(r),
       az = cos(r),
@@ -150,7 +163,7 @@ function createTraffic(
   }
 
   function playerCrossing(t, x, z, distance) {
-    if (taxi.elevation > 1.6 || abs(taxi.speed) < 3) return false;
+    if (t.phased || taxi.elevation + (taxi.airHeight || 0) > 1.6 || abs(taxi.speed) < 3) return false;
     const vx = sin(taxi.heading) * taxi.speed,
       vz = cos(taxi.heading) * taxi.speed;
     const across = t.dir ? vz : vx;
@@ -172,10 +185,11 @@ function createTraffic(
     if (gap < 0 || gap > 45 || gap < (t.v * t.v) / 18) return t.pace;
     const z = t.dir ? t.z : index * 128;
     const x = (t.dir ? index : t.line) * 128 + warp(z) + (t.dir ? 0 : t.side * t.lane);
-    const phase = mod(session.time + (t.dir ? index : t.line) * 3 + (t.dir ? t.line : index) * 5, 18);
     const highway = avenue(t.line) === 6;
     const crossingHighway = avenue(index) === 6;
-    const red = (!highway || crossingHighway) && (t.dir ? phase < 9.4 || phase > 17.2 : phase > 8.55);
+    const red = !greenSignal(
+      trafficState.signalTime, t.dir ? index : t.line, t.dir ? t.line : index, t.dir, trafficState.firstRide,
+    );
     const occupied = all.some((other) => {
       if (other.dir === t.dir) {
         const ahead = (other.pos - t.pos) * t.side;
@@ -211,15 +225,25 @@ function createTraffic(
         if (other !== car && VehicleHull.nearby(car, other, travel))
           obstacles.push(VehicleHull.traffic(other));
       }
-      if (session.running) add(taxi);
+      if (session.running && !t.phased) add(taxi);
       for (const other of all) add(other);
       if (competitive) add(competitive);
       const pose = VehicleCollision.move(car, body, ticks, obstacles, roadAt, dent);
-      if (body.contacted) car.contactAge = 0;
+      const blocked = obstacles.length && abs(car.speed) > 1 && hypot(pose.x - car.x, pose.z - car.z) < 0.002;
+      if (body.contacted || blocked) car.contactAge = 0;
       return pose;
     }
-    const input = TrafficDriver.follow(t, goal, locate, dt);
+    function rearClear() {
+      const test = Object.create(t);
+      test.x -= 2.25 * sin(t.r);
+      test.z -= 2.25 * cos(t.r);
+      if (session.running && !t.phased && VehicleCollision.overlaps(test, taxi)) return false;
+      if (competitive && VehicleCollision.overlaps(test, competitive)) return false;
+      return !all.some((other) => other !== t && VehicleCollision.overlaps(test, other));
+    }
+    const input = TrafficDriver.follow(t, goal, locate, dt, rearClear);
     const next = VehiclePhysics.step(t, input, { roadAt, collide }, dt);
+    t.travelSpeed = hypot(next.x - t.x, next.z - t.z) / dt;
     Roads.place(t, next.x, next.z);
     t.r = t.yaw;
     t.h = t.elevation;
@@ -230,6 +254,8 @@ function createTraffic(
   }
 
   function advance(dt) {
+    trafficState.signalTime = session.time;
+    trafficState.firstRide = career?.episode === 0 && trip.onDuty && !session.race && !sunrise?.active;
     if (!session.trafficOn || session.practice) {
       fleet.clear();
       trafficState.canChallenge = false;
@@ -264,7 +290,9 @@ function createTraffic(
         dz = taxi.z - t.z;
       const long = dx * ax + dz * az,
         lat = dx * az - dz * ax;
-      let goal = min(junctionSpeed(t, all), TrafficDriver.avoid(t, taxi));
+      const sameLevel = !t.phased && abs(taxi.elevation + (taxi.airHeight || 0) - t.h) < 1.6;
+      let goal = junctionSpeed(t, all);
+      if (sameLevel) goal = min(goal, TrafficDriver.avoid(t, taxi));
       if (competitive) goal = min(goal, TrafficDriver.avoid(t, competitive));
       for (const other of all) {
         if (other === t) continue;
@@ -274,7 +302,7 @@ function createTraffic(
         if (gap > 0) goal = min(goal, followingSpeed(gap, other.v));
       }
       const behindPlayer =
-        abs(taxi.elevation - t.h) < 1.6 &&
+        sameLevel &&
         long > 0 &&
         long < 54 &&
         abs(lat) < 2.5 &&
@@ -319,7 +347,7 @@ function createTraffic(
       const ahead = (t.x - taxi.x) * sin(taxi.yaw) + (t.z - taxi.z) * cos(taxi.yaw);
       if (
         session.running &&
-        abs(taxi.elevation - t.h) < 1.6 &&
+        sameLevel &&
         taxi.speed > t.v + 2 &&
         taxi.speed > 12 &&
         t.wasAhead > 0 &&
@@ -359,7 +387,7 @@ function createTraffic(
       trafficState.parkTime = 0;
       return;
     }
-    for (const t of fleet.values()) if (t.previous) renderVehicle(t, alpha);
+    for (const t of fleet.values()) if (t.previous) renderVehicle(t, session.rewinding ? 1 : alpha);
     raceCars();
   }
   return { advance, render };

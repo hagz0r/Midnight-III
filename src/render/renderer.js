@@ -66,14 +66,28 @@ function createRenderer(
     gl.uniform2f(loc(post, 'air'), weather.gust * profile.windIntensity, weather.travel[0]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
-  let pRatio = ArtProfiles.quality[lastQuality].scale;
+  // Keep the measured pixel budget when the player resizes the window.
+  // A smaller window can then use its full resolution again.
+  let pixelBudget = Infinity;
+  let slowSamples = 0;
+  let resolutionScale = 0;
   let previewing = false;
   function resize() {
     const width = cv.clientWidth,
       height = cv.clientHeight;
-    const d = min(devicePixelRatio || 1, 1.5, 1920 / max(width, height)) * pRatio;
-    cv.width = max(1, Math.round(width * d));
-    cv.height = max(1, Math.round(height * d));
+    const density = min(devicePixelRatio || 1, 1.5, 1920 / max(width, height));
+    const pixels = max(1, width * height * density * density);
+    const initialized = resolutionScale > 0;
+    resolutionScale = lastQuality === 'auto'
+      ? min(1, max(0.55, Math.sqrt(pixelBudget / pixels)))
+      : ArtProfiles.quality[lastQuality].scale;
+    const scale = density * resolutionScale;
+    const w = max(1, Math.round(width * scale));
+    const h = max(1, Math.round(height * scale));
+    slowSamples = 0;
+    if (initialized && cv.width === w && cv.height === h) return;
+    cv.width = w;
+    cv.height = h;
     gl.viewport(0, 0, cv.width, cv.height);
     surface.resize(cv.width, cv.height);
     light.resize(cv.width / 2, cv.height / 2);
@@ -88,7 +102,7 @@ function createRenderer(
     if (qualityChanged || previewing !== Boolean(art.preview)) {
       previewing = Boolean(art.preview);
       lastQuality = art.options.quality;
-      if (qualityChanged) pRatio = ArtProfiles.quality[lastQuality].scale;
+      if (qualityChanged) pixelBudget = Infinity;
       resize();
     }
     const hasSurface = surface.render(dt);
@@ -101,7 +115,14 @@ function createRenderer(
     function setup(p) {
       gl.useProgram(p);
       gl.uniform4f(loc(p, 'modeFX'), weather.anime, bonus.flowFX, taxi.elevation, taxi.deckSlope);
-      gl.uniform3fv(loc(p, 'fogCol'), weather.fog);
+      // Cool backlight behind the sodium-vapour practicals on the movie strip.
+      const mist = weather.hollywood;
+      gl.uniform3f(
+        loc(p, 'fogCol'),
+        weather.fog[0] - 0.063 * mist,
+        weather.fog[1] + 0.017 * mist,
+        weather.fog[2] + 0.119 * mist,
+      );
       gl.uniform4f(loc(p, 'weather'), weather.day, weather.ice, weather.vegas, weather.hk);
       gl.uniform1f(loc(p, 'oldTown'), weather.oldTown);
       gl.uniform4f(loc(p, 'climateFX'), weather.wind[0], weather.wind[1], weather.mono, weather.summer);
@@ -127,13 +148,9 @@ function createRenderer(
     function scene(rear) {
       rearView = rear;
       gl.clear(gl.DEPTH_BUFFER_BIT | gl.COLOR_BUFFER_BIT);
-      gl.disable(gl.DEPTH_TEST);
-      setup(sky);
-      gl.bindVertexArray(null);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.enable(gl.DEPTH_TEST);
       setup(solid);
-      let dd = (p) => sq(p[0] - taxi.x - ox * 18) + sq(p[2] - taxi.z - oz * 18);
+      let dd = (p) => sq(p[0] - taxi.x - ox * 10) + sq(p[2] - taxi.z - oz * 10);
       lanterns.sort((a, b) => dd(a) - dd(b));
       gl.uniform3fv(loc(solid, 'lamps[0]'), lanterns.slice(0, 10).flat());
       let choices = near
@@ -157,7 +174,25 @@ function createRenderer(
       const park = session.practice;
       gl.uniform3f(loc(solid, 'practice'), park?.z ?? 0, park?.radius ?? 0, park?.halfSize ?? 0);
       gl.uniform1f(loc(solid, 'steer'), taxi.steer);
+      gl.uniform1f(loc(solid, 'airHeight'), taxi.airHeight || 0);
+      gl.uniform1i(loc(solid, 'phantom'), session.phantom && !camera.showcase && !art.preview ? 1 : 0);
       gl.uniform1f(loc(solid, 'available'), !park && trip.onDuty && !trip.riding ? 1 : 0);
+      const guide = trip.target && !rear && !camera.shooting && !camera.showcase && !session.hidden && !art.preview && !trip.boarding;
+      if (guide && trip.turn) gl.uniform4fv(loc(solid, 'nextTurn'), trip.turn);
+      else gl.uniform4f(loc(solid, 'nextTurn'), 0, 0, 0, 0);
+      if (guide) {
+        const [x, z] = trip.target;
+        const u = x - Roads.warp(z);
+        const vertical = Math.abs(Roads.delta(u)) < Math.abs(Roads.delta(z));
+        const inset = Math.sign(Roads.delta(vertical ? u : z)) * 2.92;
+        gl.uniform4f(
+          loc(solid, 'stopPoint'),
+          vertical ? u - inset : u,
+          vertical ? z : z - inset,
+          Number(vertical),
+          trip.riding ? 1 : -1,
+        );
+      } else gl.uniform4f(loc(solid, 'stopPoint'), 0, 0, 0, 0);
       gl.uniform1i(loc(solid, 'signs'), 2);
       gl.uniform1i(loc(solid, 'role'), 0);
 
@@ -183,6 +218,13 @@ function createRenderer(
       for (const tile of visible) tile.mesh.draw();
       gl.depthFunc(gl.LESS);
       drawActors(rear);
+      // The sky sits at the far clipping plane. Draw it after all opaque
+      // geometry so the GPU skips clouds and skyline behind buildings.
+      gl.depthFunc(gl.LEQUAL);
+      setup(sky);
+      gl.bindVertexArray(null);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.depthFunc(gl.LESS);
       setup(particle);
       if (rear) particles.drawParticles();
       else {
@@ -208,7 +250,7 @@ function createRenderer(
       ox = -sin(taxi.yaw);
       oz = -cos(taxi.yaw);
       pitch = 0.052 - taxi.deckSlope * oz;
-      eye = [taxi.x + ox * 2.43, taxi.elevation + 1.46, taxi.z + oz * 2.43];
+      eye = [taxi.x + ox * 2.43, taxi.elevation + taxi.spring + 1.46, taxi.z + oz * 2.43];
       rt = [-oz, 0, ox];
       fw = [ox * cos(pitch), -sin(pitch), oz * cos(pitch)];
       up = cross(rt, fw);
@@ -225,8 +267,18 @@ function createRenderer(
   return {
     render,
     adaptResolution(fps) {
-      if (lastQuality !== 'auto' || fps >= 38 || pRatio <= 0.55) return;
-      pRatio = max(0.55, pRatio * max(0.73, Math.sqrt(fps / 42)));
+      if (lastQuality !== 'auto' || resolutionScale <= 0.55 || fps >= 49) {
+        slowSamples = 0;
+        return;
+      }
+      // React quickly to a full-resolution GPU bottleneck. Give temporary
+      // slowdowns three two-second samples before reallocating again.
+      slowSamples++;
+      if (slowSamples < 3 && (fps >= 43 || resolutionScale < 1)) return;
+      // About 3 ms of frame time is independent of the number of pixels.
+      // Aim for 58 fps in a single step and limit the cut on a cold start.
+      const ratio = max(0.7, Math.sqrt((1000 / 58 - 3) / (1000 / fps - 3)));
+      pixelBudget = cv.width * cv.height * ratio * ratio;
       resize();
     },
   };

@@ -3,7 +3,7 @@
 function createPhotoMode({ camera, session, weather }, cv, lifecycle) {
   const { run, togglePause } = lifecycle;
   const { clamp } = GameMath;
-  const { names } = Districts;
+  const { names, russianNames, englishNames } = Districts;
   const { min, floor } = Math;
   let shutter = false,
     roll = [],
@@ -11,17 +11,18 @@ function createPhotoMode({ camera, session, weather }, cv, lifecycle) {
     photoPaused = false,
     libraryDB = null;
   function restoreRoll() {
-    if (!window.indexedDB) return;
     try {
+      if (!window.indexedDB) return;
       let req = indexedDB.open('midnight-negative-2', 1);
       req.onupgradeneeded = () => req.result.createObjectStore('roll');
       req.onsuccess = () => {
         libraryDB = req.result;
         let q = libraryDB.transaction('roll').objectStore('roll').get(1);
         q.onsuccess = () => {
-          if (q.result && !roll.length) {
-            roll = q.result.roll;
-            filmID = q.result.id;
+          if (Array.isArray(q.result?.roll) && !roll.length) {
+            roll = q.result.roll.filter((item) => typeof item?.source === 'string' &&
+              item.source.startsWith('data:image/jpeg') && typeof item.location === 'string').slice(0, 36);
+            if (Number.isSafeInteger(q.result.id) && q.result.id > 0) filmID = q.result.id;
             if (camera.albumOpen) layoutRoll();
             updateStock();
           }
@@ -102,6 +103,7 @@ function createPhotoMode({ camera, session, weather }, cv, lifecycle) {
       return;
     }
     roll.push({
+      region: weather.region,
       location: names[weather.region],
       source: cv.toDataURL('image/jpeg', 0.945),
       lens: $('lensMM').value,
@@ -110,12 +112,22 @@ function createPhotoMode({ camera, session, weather }, cv, lifecycle) {
     updateStock();
     storeRoll();
   }
+  function photoLocation(photo) {
+    // Older rolls stored the displayed district name without its index.
+    const region = Number.isInteger(photo.region)
+      ? photo.region
+      : Math.max(russianNames.indexOf(photo.location), englishNames.indexOf(photo.location));
+    return names[region] ?? photo.location;
+  }
   function layoutRoll() {
-    $('countRoll').textContent = '№ ' + filmID + '   ·   ' + roll.length + ' / 36';
+    $('countRoll').textContent = localize('№ ', 'Roll ') + filmID + '   ·   ' + roll.length + ' / 36';
     $('photos').textContent = '';
     $('photoTip').textContent = roll.length
-      ? 'Нажми на кадр, чтобы скачать его.'
-      : 'На плёнке ещё нет кадров. Нажми B во время поездки.';
+      ? localize('Нажми на кадр, чтобы скачать его.', 'Select a photo to download it.')
+      : localize(
+        'На плёнке ещё нет кадров. Нажми B во время поездки.',
+        'This roll is empty. Press B while driving to take a photo.',
+      );
     $('sheetSave').disabled = !roll.length;
     $('newRoll').disabled = !roll.length;
     for (let [i, f] of roll.entries()) {
@@ -123,7 +135,7 @@ function createPhotoMode({ camera, session, weather }, cv, lifecycle) {
         pic = document.createElement('img');
       pic.src = el.href = f.source;
       el.download = 'MIDNIGHT-' + filmID + '-' + (i + 1) + '.jpg';
-      el.textContent = String(i + 1).padStart(2, '0') + '    ' + f.location + '  /  ' + f.lens + ' mm';
+      el.textContent = String(i + 1).padStart(2, '0') + '    ' + photoLocation(f) + '  /  ' + f.lens + ' mm';
       el.appendChild(pic);
       $('photos').appendChild(el);
     }
@@ -178,7 +190,7 @@ function createPhotoMode({ camera, session, weather }, cv, lifecycle) {
       );
       g.font = '18px monospace';
       g.fillText(
-        String(i + 1).padStart(2, '0') + '    ' + f.location + '   /   ' + f.lens + ' mm',
+        String(i + 1).padStart(2, '0') + '    ' + photoLocation(f) + '   /   ' + f.lens + ' mm',
         X,
         Y + 320,
       );
@@ -190,7 +202,10 @@ function createPhotoMode({ camera, session, weather }, cv, lifecycle) {
   }
   $('sheetSave').onclick = saveSheet;
   $('newRoll').onclick = () => {
-    if (confirm('Стереть текущие кадры и зарядить новую плёнку? Сохрани нужные фотографии заранее.')) {
+    if (confirm(localize(
+      'Стереть текущие кадры и зарядить новую плёнку? Сохрани нужные фотографии заранее.',
+      'Erase all photos and start a new roll? Save any photos you want to keep first.',
+    ))) {
       roll = [];
       filmID++;
       layoutRoll();

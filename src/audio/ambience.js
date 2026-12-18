@@ -3,7 +3,8 @@
 // All loops share a noise buffer. Short envelopes model individual roof taps,
 // flapping fabric and the uneven rhythm of tyres on stone.
 function createAmbience(ac, { weather, camera, session }, bus, gain, bed, playFX) {
-  const { rnd, clamp } = GameMath;
+  const { rng, clamp } = GameMath;
+  const rnd = rng(9707);
   const noise = ac.createBuffer(1, ac.sampleRate * 3, ac.sampleRate);
   const channel = noise.getChannelData(0);
   for (let i = 0; i < channel.length; i++) channel[i] = 2 * rnd() - 1;
@@ -54,7 +55,7 @@ function createAmbience(ac, { weather, camera, session }, bus, gain, bed, playFX
     bells = 8,
     stone = 0;
   function update(dt, level) {
-    const { oldTown, rain, ice, mono, summer, vegas, anime, hk, wind: vector, profile } = weather;
+    const { oldTown, rain, ice, mono, summer, vegas, hk, wind: vector, profile } = weather;
     bus.gain.setTargetAtTime(level * profile.ambientSound, ac.currentTime, 0.045);
     const gale = clamp(Math.hypot(...vector) / 11);
     const speed = camera.speed;
@@ -72,10 +73,6 @@ function createAmbience(ac, { weather, camera, session }, bus, gain, bed, playFX
       rain * (0.15 + 0.09 * speed),
       0.95 + speed * 0.08,
       1070 + 1150 * speed,
-      0.05,
-      0.96,
-      'rain',
-      'lowpass',
       bus,
     );
     if (rain > 0 && (drops -= dt * rain * (6 + speed * 8)) <= 0) {
@@ -112,10 +109,9 @@ function createAmbience(ac, { weather, camera, session }, bus, gain, bed, playFX
           accent(560 + i * 56, 380, 0.026 * oldTown, 0.32, i * 0.14);
         }
       }
-      if (anime > 0.2 && ['drift', 'fare', 'victory', 'impact'].includes(cue.type)) {
-        const pitch = { drift: 880, fare: 660, victory: 1175, impact: 330 }[cue.type];
-        accent(pitch, pitch * 1.52, 0.053 * anime, 0.155);
-        accent(pitch * 1.5, pitch * 2, 0.037 * anime, 0.23, 0.09);
+      if (weather.anime > 0.2 && cue.type === 'impact') {
+        accent(330, 502, 0.053 * weather.anime, 0.155);
+        accent(495, 660, 0.037 * weather.anime, 0.23, 0.09);
       }
     }
   }

@@ -2,7 +2,7 @@
 
 function createTireTracks(gl, { mesh, quad }) {
   const { sin, cos, abs, hypot } = Math;
-  const tracks = mesh(1024 * 12);
+  const tracks = mesh(1024 * 8);
   const previous = [];
   let lastPark = null;
 

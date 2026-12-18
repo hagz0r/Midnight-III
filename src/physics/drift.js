@@ -52,7 +52,7 @@ function createDriftScore() {
       return points > 0;
     },
     get label() {
-      return duration >= 0.25 ? `ДРИФТ ${Math.round(points)} ×${multiplier}` : '';
+      return duration >= 0.25 ? `${localize('ДРИФТ', 'DRIFT')} ${Math.round(points)} ×${multiplier}` : '';
     },
   };
 }

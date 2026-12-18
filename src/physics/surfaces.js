@@ -78,11 +78,15 @@ const VehicleSurfaces = (() => {
 
   function readLimits(text) {
     const data = rows(text);
-    if (data.length !== groups.length) throw Error('В surface.dat нужны шесть групп.');
+    if (data.length !== groups.length)
+      throw Error(localize('В surface.dat нужны шесть групп.', 'surface.dat must contain six groups.'));
     return data.map(([name, ...values], i) => {
       const row = values.map((value) => (/^-+$/.test(value) ? 0 : Number(value)));
       if (name !== groups[i] || row.length !== i + 1 || row.some((x) => !(x >= 0 && x <= 100)))
-        throw Error('Ошибка строки ' + groups[i] + ' в surface.dat.');
+        throw Error(localize(
+          `Ошибка строки ${groups[i]} в surface.dat.`,
+          `Invalid ${groups[i]} row in surface.dat.`,
+        ));
       return row;
     });
   }
@@ -93,12 +97,18 @@ const VehicleSurfaces = (() => {
       const index = groups.indexOf(group);
       const percent = Math.trunc(Math.fround(Math.fround(Number(wet)) * 100));
       if (index < 0 || !Number.isFinite(Number(grip)) || !(percent >= -100 && percent < 128))
-        throw Error('Ошибка материала ' + name + ' в surfinfo.dat.');
+        throw Error(localize(
+          `Ошибка материала ${name} в surfinfo.dat.`,
+          `Invalid material ${name} in surfinfo.dat.`,
+        ));
       // ProcessCarWheelPair uses the group and wet multiplier, not GetTyreGrip.
       data[name] = [index, percent];
     }
     if (!data.TARMAC || !data.WHEELBASE || !data.CAR)
-      throw Error('В surfinfo.dat нужны TARMAC, WHEELBASE и CAR.');
+      throw Error(localize(
+        'В surfinfo.dat нужны TARMAC, WHEELBASE и CAR.',
+        'surfinfo.dat must include TARMAC, WHEELBASE and CAR.',
+      ));
     return data;
   }
 

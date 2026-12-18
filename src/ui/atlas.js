@@ -70,10 +70,11 @@ function createAtlas({ taxi, session, trip, weather }, fares, races, togglePause
     const g = $('atlas').getContext('2d');
     $('zoomAtlas').hidden = Boolean(session.practice);
     $('atlasLegend').textContent = session.practice
-      ? 'Радиус кругов ' + session.practice.radius + ' м　 ·　 U  На старт'
-      : 'Север ↑　 Светлые улицы освещены лучше';
+      ? localize('Радиус кругов ', 'Circle radius ') + session.practice.radius +
+        localize(' м　 ·　 U  На старт', ' m　 ·　 U  Reset')
+      : localize('Север ↑　 Светлые улицы освещены лучше', 'North ↑　 Brighter streets have better lighting');
     if (session.practice) {
-      $('atlasInfo').textContent = 'Дрифт-площадка  /  ' + names[weather.region];
+      $('atlasInfo').textContent = localize('Дрифт-площадка', 'Drift park') + '  /  ' + names[weather.region];
       return drawPracticeMap(g, session.practice, taxi, false);
     }
     let a = taxi.x - warp(taxi.z),
@@ -133,7 +134,7 @@ function createAtlas({ taxi, session, trip, weather }, fares, races, togglePause
         if (!wideMap) {
           g.fillStyle = '#99ffea';
           g.font = 'bold 19px Arial';
-          g.fillText('Мост Коулун', U(u * span) + 29, V(v * span + 92));
+          g.fillText(localize('Мост Коулун', 'Kowloon Bridge'), U(u * span) + 29, V(v * span + 92));
         }
       }
     g.textAlign = 'center';
@@ -157,12 +158,12 @@ function createAtlas({ taxi, session, trip, weather }, fares, races, togglePause
       g.beginPath();
       g.moveTo(U(a), V(b));
       for (let [m, n] of path) g.lineTo(U(m), V(n));
-      g.strokeStyle = '#ffbf3a';
+      g.strokeStyle = trip.riding ? '#78f3cd' : '#ffbf3a';
       g.lineWidth = 7;
       g.stroke();
       g.beginPath();
       g.arc(U(trip.target[0] - warp(trip.target[1])), V(trip.target[1]), 13, 0, TAU);
-      g.fillStyle = '#fa4f26';
+      g.fillStyle = trip.riding ? '#78f3cd' : '#ffbf3a';
       g.fill();
       g.lineWidth = 3;
       g.strokeStyle = '#fff';
@@ -183,8 +184,9 @@ function createAtlas({ taxi, session, trip, weather }, fares, races, togglePause
     g.fillStyle = '#fff7dc';
     g.fill();
     g.restore();
-    $('zoomAtlas').textContent = wideMap ? 'Улицы  ＋' : 'Районы  −';
-    $('atlasInfo').textContent = names[weather.region] + '   /   ' + (wideMap ? '6,53 км' : '2,05 км');
+    $('zoomAtlas').textContent = wideMap ? localize('Улицы  ＋', 'Streets  ＋') : localize('Районы  −', 'Districts  −');
+    const scaleLabel = wideMap ? localize('6,53 км', '6.53 km') : localize('2,05 км', '2.05 km');
+    $('atlasInfo').textContent = names[weather.region] + '   /   ' + scaleLabel;
   }
   function chart() {
     if ($('chart').hidden) {
@@ -199,7 +201,7 @@ function createAtlas({ taxi, session, trip, weather }, fares, races, togglePause
       else togglePause();
     }
   }
-  $('map').title = 'Карта · Tab';
+  $('map').title = localize('Карта · Tab', 'Map · Tab');
   $('map').onclick = $('showAtlas').onclick = $('closeAtlas').onclick = chart;
   $('zoomAtlas').onclick = $('atlas').onclick = () => {
     if (session.practice) return;

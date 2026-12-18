@@ -1,105 +1,125 @@
 'use strict';
 
-function createSampleBank(getContext) {
-  const { min, sqrt, max } = Math;
-  const { clamp } = GameMath;
+// Short mono sounds are synthesised once, then reused by every emitter.
+// The sample rate is fixed so their pitch and timbre do not depend on the device.
+function createSampleBank(ac) {
+  const { TAU, rng } = GameMath;
+  const { sin, exp, abs, max, floor } = Math;
+  const random = rng(217);
+  const noise = () => 2 * random() - 1;
+  const rate = 24000;
   const bank = {};
-  let sfxDB,
-    fetching = false;
-  const clips = {
-    horn: 'https://upload.wikimedia.org/wikipedia/commons/8/8c/Car_Horn.wav',
-    engine: 'https://upload.wikimedia.org/wikipedia/commons/7/71/M70.ogg',
-    drive: 'https://upload.wikimedia.org/wikipedia/commons/e/eb/Starting_a_car_and_driving.ogg',
-    metal: 'https://upload.wikimedia.org/wikipedia/commons/5/58/Metal_Clanging_Noises.ogg',
-    door: 'https://upload.wikimedia.org/wikipedia/commons/c/c2/Garage_door_closing.ogg',
-    rubber: 'https://upload.wikimedia.org/wikipedia/commons/6/6e/Rubber_squeaking.ogg',
-    rain: 'https://upload.wikimedia.org/wikipedia/commons/3/3d/Rain.ogg',
-    ring: 'https://upload.wikimedia.org/wikipedia/commons/e/e7/Model_500_Telephone_British_ring.ogg',
-    bell: 'https://upload.wikimedia.org/wikipedia/commons/e/e4/Churchbells.ogg',
-    clap: 'https://upload.wikimedia.org/wikipedia/commons/5/5b/Applause_i.ogg',
-    breath: 'https://upload.wikimedia.org/wikipedia/commons/6/63/Heavy_breathing_2.ogg',
-    boom: 'https://upload.wikimedia.org/wikipedia/commons/7/71/Fireworks.ogg',
-  };
-  function dbRead(url) {
-    return new Promise((resolve) => {
-      if (!sfxDB) return resolve(null);
-      try {
-        let q = sfxDB.transaction('clips').objectStore('clips').get(url);
-        q.onsuccess = () => resolve(q.result);
-        q.onerror = () => resolve(null);
-      } catch {
-        resolve(null);
-      }
-    });
-  }
-  async function loadFX() {
-    const ac = getContext();
-    if (fetching) return;
-    fetching = true;
-    if (!sfxDB && window.indexedDB)
-      await new Promise((resolve) => {
-        try {
-          let q = indexedDB.open('midnight-samples-v2', 1);
-          q.onupgradeneeded = () => q.result.createObjectStore('clips');
-          q.onsuccess = () => {
-            sfxDB = q.result;
-            resolve();
-          };
-          q.onerror = q.onblocked = () => resolve();
-        } catch {
-          resolve();
-        }
-      });
-    const status = () => {
-      $('sampleCount').textContent =
-        'Записи эффектов   ' + Object.keys(bank).length + ' / ' + Object.keys(clips).length;
-    };
-    let jobs = Object.entries(clips).filter(([k]) => !bank[k]);
-    async function loadOne() {
-      while (jobs.length) {
-        let [k, url] = jobs.shift();
-        try {
-          let bytes = await dbRead(url),
-            cached = !!bytes;
-          if (!bytes) {
-            let res = await fetch(url, { referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(22000) });
-            if (!res.ok) throw Error(res.status);
-            bytes = await res.arrayBuffer();
-          }
-          let data = await ac.decodeAudioData(bytes.slice(0));
-          if (!cached && sfxDB)
-            try {
-              sfxDB.transaction('clips', 'readwrite').objectStore('clips').put(bytes, url);
-            } catch {}
-          let ch = data.getChannelData(0),
-            peak = 0,
-            first = -1,
-            envelope = [],
-            len = Math.round(data.sampleRate * 0.012);
-          for (let j = 0; j < ch.length; j += len) {
-            let rms = 0;
-            for (let i = j; i < min(j + len, ch.length); i += 5) rms += ch[i] ** 2;
-            rms = sqrt((rms * 5) / len);
-            peak = max(peak, rms);
-            envelope.push(rms);
-          }
-          first = max(0, envelope.findIndex((v) => v > peak * (k === 'horn' ? 0.41 : 0.68)) - 2);
-          if (['boom', 'door', 'metal', 'breath'].includes(k)) first = max(0, envelope.indexOf(peak) - 5);
-          bank[k] = { data, offset: first * 0.012, amp: clamp(0.187 / max(peak, 0.003), 0.28, 9) };
-          status();
-        } catch (e) {
-          console.warn('Audio', k, e.message);
-        }
-      }
+  function make(name, duration, render, level = 0.86) {
+    const data = ac.createBuffer(1, Math.round(rate * duration), rate);
+    const channel = data.getChannelData(0);
+    let peak = 0;
+    for (let i = 0; i < channel.length; i++) {
+      const value = render(i / rate);
+      channel[i] = value;
+      peak = max(peak, abs(value));
     }
-    await Promise.all([loadOne(), loadOne(), loadOne()]);
-    fetching = false;
-    status();
-    if (Object.keys(bank).length < Object.keys(clips).length)
-      $('sampleCount').textContent += '  ·  Повторить';
+    const scale = level / max(peak, 0.001);
+    for (let i = 0; i < channel.length; i++) channel[i] *= scale;
+    bank[name] = data;
   }
-  $('sampleCount').onclick = () => {
-    if (getContext()?.decodeAudioData) loadFX();
-  };
-  return { bank, loadFX };
+
+  // Four cylinders at 2400 rpm fire 80 times per second. Vary their
+  // amplitudes and valve timing slightly over an integer number of cycles.
+  const cylinders = [1, 0.84, 0.95, 0.71];
+  make('engine', 2, (t) => {
+    const cycles = 80 * t + 0.026 * sin(TAU * 3 * t) + 0.012 * sin(TAU * 9.5 * t);
+    const phase = TAU * cycles;
+    const pulse = cycles - floor(cycles);
+    const combustion = cylinders[floor(cycles) % 4] * exp(-4.4 * pulse);
+    const exhaust = sin(phase) + 0.58 * sin(2 * phase) + 0.32 * sin(3 * phase);
+    const valve = 0.31 * sin(7 * phase) + 0.19 * sin(11 * phase) + 0.38 * noise();
+    return combustion * (exhaust + valve) + 0.19 * sin(phase / 2) + 0.08 * sin(phase / 4);
+  });
+  let tyre = 0;
+  let road = 0;
+  make('drive', 2.4, () => {
+    const grain = noise();
+    tyre += 0.18 * (grain - tyre);
+    road += 0.034 * (tyre - road);
+    return 3.5 * road + tyre + 0.18 * grain;
+  });
+  make('rubber', 1.5, (t) => {
+    const phase = TAU * (815.333333 * t + 0.86 * sin(TAU * 16 * t) + 0.28 * sin(TAU * 48 * t));
+    const grip = 0.47 + 0.24 * sin(TAU * 8 * t) + 0.27 * sin(TAU * 6 * t);
+    return grip * (sin(phase) + 0.43 * sin(2 * phase)) + 0.74 * noise();
+  });
+  let mist = 0;
+  make('rain', 3, () => {
+    mist += 0.42 * (noise() - mist);
+    return mist + (random() < 0.014 ? 0.65 * noise() : 0);
+  });
+  make('horn', 0.65, (t) => {
+    const phase = TAU * (t + 0.00029 * exp(-54 * t));
+    return sin(361 * phase) + 0.77 * sin(438 * phase) + 0.28 * sin(722 * phase) + 0.19 * sin(1314 * phase);
+  });
+  make('door', 0.53, (t) => {
+    const body = exp(-18 * t) * (sin(TAU * 84 * t) + 0.43 * sin(TAU * 162 * t));
+    const latch = max(0, t - 0.041);
+    return body + 0.6 * noise() * exp(-109 * t) +
+      (latch ? exp(-75 * latch) * (0.46 * noise() + 0.3 * sin(TAU * 490 * latch)) : 0);
+  });
+  make('metal', 0.64, (t) => {
+    const ring = sin(TAU * 296 * t) + 0.66 * sin(TAU * 587 * t) + 0.39 * sin(TAU * 1386 * t);
+    return exp(-16 * t) * (ring + 1.35 * noise()) + exp(-5 * t) * 0.24 * sin(TAU * 2214 * t);
+  });
+  let rumble = 0;
+  make('boom', 1.89, (t) => {
+    rumble += (noise() - rumble) * 0.034;
+    return exp(-4 * t) * (4 * rumble + 0.35 * sin(TAU * (47 * t - exp(-44 * t)))) + exp(-17 * t) * noise();
+  });
+  make('clap', 1.8, (t) => noise() * (0.26 + exp(-125 * (t % 0.19))) * exp(-0.88 * t));
+  make('bell', 3.3, (t) => {
+    const phase = TAU * t;
+    return exp(-1.3 * t) * (sin(262 * phase) + 0.6 * sin(523 * phase)) +
+      exp(-3 * t) * (0.71 * sin(626 * phase) + 0.28 * sin(1087 * phase));
+  });
+  make('relay', 0.35, (t) => {
+    const contact = exp(-118 * abs(t - 0.015)) + 0.72 * exp(-155 * abs(t - 0.177));
+    return contact * (sin(TAU * 486 * t) + noise()) + exp(-12 * t) * (0.76 * noise() + 0.16 * sin(TAU * 1180 * t));
+  });
+  make('rewind', 1.28, (t) => {
+    const reels = TAU * (94 * t - 375 * exp(-2.14 * t));
+    const flutter = 0.67 + 0.33 * sin(reels / 14);
+    return flutter * (sin(reels) + 0.43 * sin(1.47 * reels)) + 0.38 * noise();
+  });
+  make('chime', 0.84, (t) => {
+    const phase = TAU * 523.25 * t;
+    return exp(-5 * t) * sin(phase) + exp(-11 * t) * 0.24 * sin(2.01 * phase);
+  });
+
+  // One-shot kit, with a swept drum skin and separate stick/noise transients.
+  make('kick', 0.51, (t) =>
+    exp(-9 * t) * sin(TAU * (48 * t - 1.67 * exp(-55 * t))) + 0.24 * noise() * exp(-230 * t));
+  let snare = 0;
+  make('snare', 0.43, (t) => {
+    const wire = noise();
+    snare += 0.32 * (wire - snare);
+    const head = sin(TAU * 182 * t) + 0.4 * sin(TAU * 334 * t);
+    return exp(-24 * t) * head + 1.35 * (wire - snare) * exp(-13 * t);
+  });
+  let hat = 0;
+  make('hat', 0.24, (t) => {
+    const metal = noise() + 0.26 * sin(TAU * 6512 * t);
+    const edge = metal - hat;
+    hat = metal;
+    return edge * exp(-16 * t);
+  });
+
+  // An FM tuner losing lock, then a short glassy C5 for the new signal.
+  make('dive', 0.48, (t) => {
+    const sweep = TAU * (82 * t - 39 * exp(-18 * t));
+    const hiss = noise() * (0.48 + 0.41 * sin(TAU * 17 * t));
+    return exp(-6 * t) * (sin(sweep) + 0.42 * sin(0.5 * sweep) + hiss);
+  });
+  make('phase', 0.44, (t) => {
+    const phase = TAU * 523.25 * t;
+    const shimmer = 1.6 * exp(-34 * t) * sin(2 * phase);
+    return exp(-10 * t) * (sin(phase + shimmer) + 0.34 * sin(2.007 * phase));
+  });
+  return bank;
 }

@@ -1,18 +1,18 @@
 'use strict';
 
 function createLifecycle(
-  { taxi, camera, session, trip, weather, trafficState, bonus },
+  { taxi, camera, session, trip, weather, trafficState, career, sunrise },
   audio,
   fares,
   rewards,
   climate,
   particles,
   driving,
+  menu,
 ) {
   const { span, warp, slope, driftPark } = Roads;
   const { resetJob } = fares;
   const { startAudio, words, regional } = audio;
-  const { names, hours } = Districts;
 
   function spawn(index = 0) {
     if (session.practice) {
@@ -39,7 +39,7 @@ function createLifecycle(
     resetJob();
   }
 
-  spawn();
+  spawn(career?.region ?? 0);
   function run() {
     if (session.paused) return;
     if (!session.running) {
@@ -47,38 +47,54 @@ function createLifecycle(
       $('hud').classList.remove('intro');
       $('start').hidden = true;
       $('splash').hidden = true;
+      $('marquee').hidden = true;
+      document.activeElement?.blur();
       startAudio();
-      session.hint('C  Камера     /     Esc  Меню и дрифт-площадка', 5);
-      if (!trip.onDuty) words('Свободная поездка', 2, false);
+      if (trip.onDuty && !career.rides)
+        session.hint(localize('Подбери пассажира у жёлтой метки', 'Pick up the passenger at the yellow marker'), 3.2);
+      if (!trip.onDuty) words(localize('Свободная поездка', 'Free drive'), 2, false);
     } else audio.resume();
   }
-  function togglePause() {
-    if (!session.running) run();
+  function togglePause(tab = 'shift') {
     session.paused = !session.paused;
     session.down = {};
+    session.pad = null;
     camera.drag = null;
     $('menu').hidden = !session.paused;
     $('hud').hidden = session.paused || session.hidden;
     if (session.paused) {
-      $('result').textContent =
-        trip.rides + ' поездок   ·   $' + trip.earned.toFixed(2) + '   ·   Дрифт ' + bonus.driftPoints;
       const practice = Boolean(session.practice);
-      $('practice').textContent = practice ? 'Вернуться в город' : 'Дрифт-площадка';
+      $('practice').textContent = practice
+        ? localize('Вернуться в город', 'Return to the city')
+        : localize('Дрифт-площадка', 'Drift park');
       $('practice').disabled = trip.riding || trip.boarding > 0 || trip.leaving > 0 || !!session.race;
       if ($('practice').disabled)
         $('practice').textContent = session.race
-          ? 'Дрифт-площадка · Заверши заезд'
-          : 'Дрифт-площадка · Высади пассажира';
-      $('reset').textContent = practice ? 'На старт площадки · U' : 'В начало района · U';
-      $('showAtlas').textContent = practice ? 'Схема площадки · Tab' : 'Карта города · Tab';
-      $('sprint').disabled = $('trafficOn').disabled = practice;
-      $('pick').disabled = practice || trip.riding || trip.boarding > 0;
-      $('pick').textContent = trip.onDuty ? 'Завершить приём заказов' : 'Принимать заказы';
-      $('destination').textContent = names[weather.region] + '  /  ' + hours[weather.region];
-    }
-    audio.setPaused(session.paused);
+          ? localize('Дрифт-площадка · Заверши заезд', 'Drift park · Finish the race first')
+          : localize('Дрифт-площадка · Высади пассажира', 'Drift park · Drop off your passenger');
+      $('reset').textContent = practice
+        ? localize('На старт площадки · U', 'Return to park start · U')
+        : localize('В начало района · U', 'Return to district start · U');
+      $('showAtlas').textContent = practice
+        ? localize('Схема площадки · Tab', 'Drift park map · Tab')
+        : localize('Карта города · Tab', 'City map · Tab');
+      $('home').hidden = !session.running;
+      $('homeNote').hidden = !trip.riding && !trip.boarding;
+      $('sprint').disabled = practice || trip.riding || !!trip.boarding || !!trip.leaving || session.rewinding;
+      $('sprint').textContent = session.race
+        ? localize('Отменить заезд · G', 'Cancel race · G')
+        : localize('Ночной заезд · G', 'Night race · G');
+      $('trafficOn').disabled = practice || sunrise.active;
+      $('unlimited').disabled = $('reset').disabled = sunrise.active;
+      $('pick').disabled = practice || !!session.race || trip.riding || !!trip.boarding || !!trip.leaving || session.rewinding || sunrise.active;
+      $('pick').textContent = trip.onDuty
+        ? localize('Завершить приём заказов', 'Go off duty')
+        : localize('Принимать заказы', 'Go on duty');
+      menu.open(sunrise.active ? 'againstTime' : typeof tab === 'string' ? tab : 'shift');
+    } else menu.close();
+    if (session.running) audio.setPaused(session.paused);
   }
-  function recover(n = weather.region, practice = false) {
+  function resetCity(n, practice) {
     session.practice = practice ? driftPark(n) : null;
     driving.resetDrive();
     rewards.resetRewards();
@@ -90,11 +106,31 @@ function createLifecycle(
     trafficState.parkTime = 0;
     regional(true);
     particles.resetParticles();
+  }
+  function recover(n = weather.region, practice = false) {
     if (session.paused) togglePause();
+    resetCity(n, practice);
     run();
     if (!trip.onDuty) trip.target = null;
-    if (practice) session.hint('90 км/ч · Начни поворот, зажми пробел и отпусти при заносе', 5);
-    else if (n === 2) session.hint('Мост Коулун   /   114 м прямо, по центральным полосам', 5);
+    if (practice) session.hint(localize(
+      '90 км/ч · Начни поворот, зажми пробел и отпусти при заносе',
+      '90 km/h · Turn in, hold Space, then release as you slide',
+    ), 5);
+    else if (n === 2) session.hint(localize(
+      'Мост Коулун   /   114 м прямо, по центральным полосам',
+      'Kowloon Bridge   /   114 m ahead, stay in the centre lanes',
+    ), 5);
   }
-  return { run, recover, togglePause };
+  function home() {
+    session.running = session.hidden = false;
+    trip.onDuty = true;
+    camera.mode = 0;
+    $('cam').title = localize('Сменить камеру · C', 'Change camera · C');
+    togglePause();
+    $('hud').classList.add('intro');
+    $('start').hidden = $('splash').hidden = $('marquee').hidden = false;
+    for (const id of ['dialogue', 'guidance', 'caption', 'prompt', 'award']) $(id).hidden = true;
+    resetCity(career.region, false);
+  }
+  return { run, recover, togglePause, home };
 }

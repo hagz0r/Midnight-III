@@ -23,7 +23,7 @@ function bindDirector({ art, weather, camera, session, bonus }, audio, restoreVi
     try {
       localStorage.setItem(directorStorage, ArtProfiles.encode(art));
     } catch {
-      status.textContent = 'Для переноса настроек сохраните JSON.';
+      status.textContent = localize('Для переноса настроек сохраните JSON.', 'Export a JSON file to transfer your settings.');
     }
   }
 
@@ -83,7 +83,8 @@ function bindDirector({ art, weather, camera, session, bonus }, audio, restoreVi
     originalGlare = bonus.glare;
     art.preview = { region: weather.region, speed: 0, nitro: false, sound: false, turn: 0 };
     $('menu').hidden = true;
-    $('previewLocation').textContent = 'Предпросмотр на текущей улице · ' + Districts.names[weather.region];
+    $('previewLocation').textContent = localize('Предпросмотр на текущей улице', 'Current street preview') +
+      ' · ' + Districts.names[weather.region];
     $('artSpeed').value = Math.round(camera.speed * 100);
     $('artSpeed').oninput();
     $('artView').value = camera.mode;
@@ -145,7 +146,7 @@ function bindDirector({ art, weather, camera, session, bonus }, audio, restoreVi
     const index = art.preview.region;
     art.profiles[index] = ArtProfiles.defaults(index);
     refresh();
-    persist('Восстановлен профиль · ' + Districts.names[index]);
+    persist(localize('Восстановлен профиль', 'Profile restored') + ' · ' + Districts.names[index]);
   };
   $('artExport').onclick = () => {
     const file = new Blob([ArtProfiles.encode(art)], { type: 'application/json' });
@@ -162,15 +163,17 @@ function bindDirector({ art, weather, camera, session, bonus }, audio, restoreVi
     if (!file) return;
     const preview = art.preview;
     try {
-      if (file.size > 256 * 1024) throw Error('Размер файла превышает 256 КБ');
+      if (file.size > 256 * 1024) throw Error(localize('Размер файла превышает 256 КБ', 'File exceeds 256 KB'));
       const { profiles, options } = ArtProfiles.decode(await file.text());
       if (preview !== art.preview) return;
       Object.assign(art, { profiles, options });
       refresh();
-      persist('Загружены все профили и настройки.');
+      persist(localize('Загружены все профили и настройки.', 'All profiles and settings loaded.'));
     } catch (error) {
-      status.textContent =
-        'Ошибка импорта · ' + (error instanceof SyntaxError ? 'Проверьте формат JSON' : error.message);
+      const message = error instanceof SyntaxError
+        ? localize('Проверьте формат JSON', 'Check the JSON format')
+        : error.message;
+      status.textContent = localize('Ошибка импорта', 'Import failed') + ' · ' + message;
     }
   };
 }

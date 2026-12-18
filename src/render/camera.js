@@ -1,6 +1,8 @@
 'use strict';
 
-const CameraModes = ['Погоня', 'Обзор сверху', 'Низкая камера', 'За рулём'];
+const CameraModes = english
+  ? ['Chase', 'Overhead', 'Low angle', 'Cockpit']
+  : ['Погоня', 'Обзор сверху', 'Низкая камера', 'За рулём'];
 
 function createCameraRig({ camera, session, taxi, weather, art }) {
   const { abs, atan2, cos, sin, exp, max, min, PI } = Math;
@@ -93,6 +95,7 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
 
   function update(dt) {
     const { options, preview } = art;
+    camera.still = options.reducedMotion;
     const profile = weather.profile;
     const speed = preview ? preview.speed : clamp(abs(taxi.speed) / taxi.handling.speedLimit);
     const boost = preview ? Number(preview.nitro) : taxi.boost;
@@ -160,6 +163,7 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
     camera.sway = spring('lateral', -lateral * (0.34 + 0.19 * drift), 12, dt) * inertia;
     camera.lift = (road + rumble + gust) * shake;
     camera.nod = (braking * 0.031 - pull * 0.015) * inertia + camera.lift * 0.16;
+    if (!driver && taxi.airHeight > 0) camera.lift += taxi.airHeight * (options.reducedMotion ? 0.73 : 0.6);
     camera.roll = spring('drift', -lateral * (0.018 + 0.044 * drift), 10, dt) * inertia;
     impact(dt, profile, options);
     camera.roll = clamp(camera.roll, -6 * degrees, 6 * degrees);
@@ -170,7 +174,7 @@ function createCameraRig({ camera, session, taxi, weather, art }) {
       camera.camYaw += lead + (taxi.heading - taxi.yaw) * drift * 0.31;
     }
     if (!camera.drag) {
-      const look = ((session.down.KeyE || 0) - (session.down.KeyQ || 0)) * 1.51;
+      const look = ((session.down.KeyE || 0) - (session.down.KeyQ || 0) || session.pad?.look || 0) * 1.51;
       camera.view = lerp(camera.view, look, 1 - exp(-dt * 7.5));
       camera.tilt *= exp(-dt * 5);
     }
@@ -185,13 +189,26 @@ function cameraView(camera, taxi, stage, clock, aspect) {
   const { cross, clamp, lerp } = GameMath;
   const narrow = clamp((1.26 - aspect) * 0.9);
   const driver = camera.mode === 3 && !camera.shooting;
-  let angle = camera.camYaw + camera.view + (1 - stage) * (0.146 + 0.066 * sin(clock * 0.23));
+  const feature = camera.shooting || driver ? 0 : camera.showcase ? 1 : (1 - stage) ** 2;
+  const time = camera.showcase ? camera.showTime : clock;
+  const sweep = camera.still ? 0 : sin(time * 0.18);
+  const orbit = camera.showcase ? 0.82 + 0.27 * sweep : 0.53 + 0.1 * sweep;
+  let angle = lerp(camera.camYaw + camera.view, taxi.yaw + orbit, feature);
   let height = lerp(2.54 + 0.94 * stage, 6.61, camera.high) - 1.15 * camera.close + camera.lift;
   let distance =
     lerp(8.48 + 0.84 * stage, 10.1, camera.high) - 2.11 * camera.close + narrow * 2.6 - camera.surge;
-  let pitch = atan2(height - 0.91, distance) - (0.118 + stage * 0.026) + camera.tilt + camera.nod;
+  const airborne = taxi.airHeight || 0;
+  let pitch = atan2(height - 0.91 - airborne * 0.84, distance) - (0.118 + stage * 0.026) + camera.tilt + camera.nod;
+  distance += airborne * 0.35;
   let roll = camera.roll;
   let fov = 0.867 + narrow * 0.31 + camera.fov + camera.close * 0.043;
+  if (feature) {
+    height = lerp(height, 1.73 + 0.13 * sweep + (taxi.airHeight || 0), feature);
+    distance = lerp(distance, 7.8 + clamp(1.7 - aspect) * 4.5 + narrow * 3.2 + 0.19 * sweep, feature);
+    pitch = lerp(pitch, 0.008 - 0.077 * narrow, feature);
+    roll *= 1 - feature;
+    fov = lerp(fov, 0.78 + narrow * 0.35, feature);
+  }
   if (driver) {
     pitch = 0.051 + camera.tilt + camera.nod * 1.22;
     fov = 1.05 + narrow * 0.3 + camera.fov;
@@ -208,7 +225,7 @@ function cameraView(camera, taxi, stage, clock, aspect) {
   } else pitch -= taxi.deckSlope * cos(angle) * 0.68;
   const ox = sin(angle),
     oz = cos(angle);
-  const sway = camera.shooting ? 0 : camera.sway;
+  const sway = camera.shooting ? 0 : lerp(camera.sway, -1.54 * (1 - narrow), feature);
   let eye;
   if (driver) {
     const [x, z, up] = taxi.handling.driverSeat;

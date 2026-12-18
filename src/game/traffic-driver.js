@@ -18,24 +18,28 @@ const TrafficDriver = (() => {
     return 1 - 0.6 * clamp((abs(angle(change)) - start) / (1.2 - start));
   }
 
-  // CCarAI::UpdateCarAI, ordinary cruising drivers that stop for cars. A
-  // queue alone cannot trigger reverse, it requires repeated body contact.
-  function reversing(t, dt) {
+  // Use real displacement after contact: the solver can reject an attempted
+  // move while the wheels keep driving. A queue alone never triggers reverse.
+  function reversing(t, dt, rearClear) {
+    t.contactAge += dt;
     if (t.reverseTime > 0) {
+      if (!rearClear()) {
+        t.reverseTime = 0;
+        return false;
+      }
       t.reverseTime -= dt;
       return true;
     }
-    t.contactAge += dt;
-    if (t.contactAge > 0.5 || abs(t.speed) > 0.05 * VehicleBody.frequency) t.stuckTime = 0;
-    else t.stuckTime += dt;
-    const delay = 20 + 0.5 * floor(16 * t.trait);
-    if (abs(t.speed) >= 0.012 * VehicleBody.frequency || t.stuckTime <= delay) return false;
+    if (t.contactAge > 0.5 || t.travelSpeed > 0.56) t.stuckTime = 0;
+    else t.stuckTime = max(0, t.stuckTime) + dt;
+    if (t.stuckTime < 1.2 + t.trait * 1.4) return false;
     t.stuckTime = 0;
-    t.reverseTime = 0.7 - dt;
+    if (!rearClear()) return false;
+    t.reverseTime = 0.91 - dt;
     return true;
   }
 
-  function follow(t, target, locate, dt) {
+  function follow(t, target, locate, dt, rearClear) {
     // The local path has no stored links. Sample the assigned lane every
     // eight metres, advancing to the next link five metres before a node.
     const link = (floor((t.side * t.pos + 5) / 8) + 1) * 8 * t.side;
@@ -54,8 +58,8 @@ const TrafficDriver = (() => {
     if (distance < 40 && cruise >= 12) bend -= (1 - multiplier(node.r - next.r, 0.1)) * (1 - distance / 40);
     const requested = min(target * speedScale, cruise * min(heading, bend));
     const forward = VehicleBody.forwardSpeed(t);
-    if (reversing(t, dt)) {
-      if (forward > 0.04 * VehicleBody.frequency) return { steerAngle: -steerAngle, throttle: 0, brake: 0.5 };
+    if (reversing(t, dt, rearClear)) {
+      if (forward > 0.04 * VehicleBody.frequency) return { steerAngle: -steerAngle, throttle: 0, brake: 1 };
       return { steerAngle: -steerAngle, throttle: -0.5, brake: 0 };
     }
     const speed = forward * speedScale;

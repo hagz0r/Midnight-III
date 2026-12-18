@@ -70,6 +70,7 @@ const VehiclePhysics = (() => {
 
   function resetMotion(car, idling = true) {
     stop(car);
+    car.airHeight = 0;
     Transmission.reset(car, idling);
     Suspension.reset(car);
     car.engineRPM = 890;
@@ -242,9 +243,9 @@ const VehiclePhysics = (() => {
     }
     const { turn = 0, throttle = 0, reverse = 0, handbrake = false } = input;
     car.steer = clamp(car.steer + ((turn - car.steer) * ticks) / 5, -1, 1);
-    const demand = throttle - reverse;
+    const demand = input.arcade && reverse ? -reverse : throttle - reverse;
     const stopped = abs(forward) < 0.01;
-    const burnout = stopped && throttle * 255 > 150 && reverse * 255 > 150;
+    const burnout = !input.arcade && stopped && throttle * 255 > 150 && reverse * 255 > 150;
     const braking =
       !stopped && (forward > 0 ? demand < 0 : demand >= 0 && (car.pedal <= 0.5 || forward <= -0.15));
     car.pedal = burnout ? throttle : braking ? 0 : demand;
@@ -424,7 +425,7 @@ const VehiclePhysics = (() => {
     const before = dot(body.move, body.forward);
     const sideBefore = dot(body.move, body.right);
     const brake = controls(car, input, before, ticks);
-    if (!car.npc && !car.contacts) airControl(body, input, ticks);
+    if (!car.npc && !car.contacts && !car.airHeight) airControl(body, input, ticks);
     sandResistance(car, body, ticks);
     VehicleBody.gravityAndDrag(body, ticks);
     car.friction = null;
@@ -445,7 +446,25 @@ const VehiclePhysics = (() => {
       cos: cos(car.steerAngle),
     };
     car.tireSlip = 0;
-    for (const wheel of car.wheels) tire(car, body, wheel, motion);
+    if (car.airHeight) {
+      // The hydraulic rams level the chassis in flight. Momentum still carries it
+      // over the road and the collision solver still sees the entire vehicle.
+      const pitchRate = (car.heaveV * 0.012 - car.pitchCar) * 6;
+      const rollRate = (-0.19 * input.turn - car.lean) * 6;
+      body.spin[0] = (cos(car.yaw) * pitchRate - sin(car.yaw) * rollRate) / frequency;
+      body.spin[1] = (-sin(car.yaw) * pitchRate - cos(car.yaw) * rollRate) / frequency;
+      body.spin[2] *= 0.77;
+      const floorSpeed = sin(car.deckSlope) * cos(car.heading) * car.speed;
+      const above = car.spring - max(0, ...car.wheels.map((wheel) => wheel.ground));
+      if (above < 0.55 && body.move[2] * frequency < floorSpeed - 3) {
+        body.move[2] = (floorSpeed - 3) / frequency;
+      }
+      for (const wheel of car.wheels) {
+        wheel.state = 'air';
+        wheel.slip = 0;
+      }
+    } else if (input.arcade) StreetDrive.apply(car, body, input, dt);
+    else for (const wheel of car.wheels) tire(car, body, wheel, motion);
     if (
       !car.pedal &&
       body.move.every((v) => abs(v) < 0.005) &&

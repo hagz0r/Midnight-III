@@ -308,8 +308,8 @@ function createParticles(
     const pop =
       art.preview || art.options.reducedMotion ? 0 : taxi.throttle * smooth(taxi.shiftDelay / 0.09);
     for (let s of [-1, 1]) {
-      local(s * 0.907, 0.742, -2.845, 1.01 + taxi.brake, 0.044, 0.017, 1.19, 0.399, 1);
-      local(s * 0.907, 0.744, -2.869, 0.217 + 0.24 * taxi.brake, 0.007, 0.003, 1.58, 0.83);
+      local(s * 0.907, 0.742, -2.845, 0.88 + taxi.brake, 0.036, 0.019, 0.764, 0.335, 1);
+      local(s * 0.907, 0.744, -2.869, 0.129 + 0.24 * taxi.brake, 0.007, 0.003, 1.27, 0.68);
       if (taxi.lightsOn) {
         local(s * 0.743, 0.691, 2.774, 1, 1.31, 1.5, 1.47, 0.991, 1);
         for (let i = 0; i < 9; i++)
@@ -365,6 +365,19 @@ function createParticles(
       }
     if (!session.practice && trip.onDuty && !trip.riding && (camera.mode !== 3 || camera.shooting))
       local(0, 1.936, -0.52, 0.348, 0.177, 0.018, 1.05, 0.44, 0);
+    if (trip.target && !trip.boarding && !session.hidden && !camera.shooting && !camera.showcase && !art.preview) {
+      const [x, z] = trip.target;
+      const distance = hypot(x - taxi.x, z - taxi.z);
+      if (distance < 135) {
+        const color = trip.riding ? [0.132, 1.21, 0.94] : [1.32, 0.796, 0.126];
+        const size = clamp(distance * 0.024, 0.51, 2.68);
+        const bob = art.options.reducedMotion ? 0 : sin(weather.clock * 2.7) * 0.083;
+        const y = 2.41 + size + bob;
+        glow(x, y, z, ...color, size, size, 8);
+        glow(x, y, z, color[0] * 0.17, color[1] * 0.17, color[2] * 0.17, size * 1.64, size * 1.24);
+        glow(x, 0.27, z, color[0] * 0.47, color[1] * 0.47, color[2] * 0.47, 1.94, 0.38);
+      }
+    }
     atmosphere(eye);
     for (let t of near)
       if (t.D === 0 && weather.hollywood > 0)

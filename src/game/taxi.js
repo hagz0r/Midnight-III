@@ -1,91 +1,273 @@
 'use strict';
 
-function createFares({ trip, session, taxi }, audio) {
+function createFares({ trip, session, taxi, career, bonus, sunrise }, audio) {
   const { playFX, words } = audio;
   const { rnd, clamp } = GameMath;
   const { warp, delta, avenue, span, districtNo, bridgeAxis, arch, localZ, snapRoad, fork } = Roads;
-  const { cos, abs, sin, max, min, hypot, floor } = Math;
-  const { names } = Districts;
+  const { cos, abs, sin, max, min, hypot, round, sign } = Math;
+  const stories = Dispatch.chapters.map(({ opening }) => ({ text: opening }));
+  let passenger, destination, stats, route;
+  let quietTill = 0;
+  let waitTime = 0;
+  let hailed = false;
+  let passed = null;
 
-  let hailed = false,
-    waitTime = 0,
-    distRide = 0,
-    story = -1,
-    quietTill = 0,
-    waitingDist = 0,
-    callAt = -99;
-  let passTarget = null,
-    passSign = 0,
-    passUntil = 0,
-    passRange = 0,
-    lastCue = -1;
-
-  const stops = [
-    'Кинотеатр «Палас»',
-    'Старая площадь',
-    'Чайный дом',
-    'Казино «Роял»',
-    'Проходная',
-    'Деревянные ворота',
-    'Кинотеатр «Луна»',
-    'Купол',
-  ];
   function door() {
     playFX('door', 0.48, 1.07 + rnd() * 0.11, 0, 0.49, 0.42, 2750);
     playFX('metal', 0.094, 1.75, 0.037, 0.119, 0.39, 4700);
   }
-  function restHail(t = 27 + rnd() * 18) {
-    trip.target = null;
-    hailed = false;
-    quietTill = session.time + t;
-    waitingDist = 0;
+
+  function resetApproach() {
+    passed = route = null;
     waitTime = 0;
+    hailed = false;
   }
-  function resetJob() {
-    hailed = trip.riding = false;
+
+  function restHail(delay = 0) {
+    resetApproach();
+    trip.target = trip.receipt = trip.order = null;
     trip.guest = -1;
-    trip.boarding = trip.leaving = trip.doorOpen = waitTime = 0;
-    trip.stopName = 'Пассажир';
+    trip.fare = 0;
+    trip.stopName = localize('Пассажир', 'Passenger');
+    quietTill = session.time + delay;
+  }
+
+  function resetJob() {
+    trip.riding = false;
+    trip.boarding = trip.leaving = trip.doorOpen = 0;
     trip.subtitleTime = 0;
-    trip.fare = distRide = 0;
-    restHail(19 + rnd() * 11);
+    trip.subtitle = '';
+    restHail();
   }
+
+  function duty() {
+    if (session.race || session.practice || session.rewinding || sunrise?.active) return;
+    if (trip.riding || trip.boarding || trip.leaving) {
+      words(localize('Сначала довези пассажира', 'Drop off your passenger first'), 2, false);
+      return;
+    }
+    trip.onDuty = !trip.onDuty;
+    restHail();
+    words(trip.onDuty ? localize('На линии', 'On duty') : localize('Свободная поездка', 'Free drive'), 1.6, false);
+  }
+
+  // Convert the warped north-south roads into a regular grid for dispatch and routing.
+  function street(x, z, yaw) {
+    let vertical = abs(delta(x)) < abs(delta(z));
+    if (yaw !== undefined && abs(delta(x)) < 17 && abs(delta(z)) < 17) {
+      vertical = abs(cos(yaw)) > Math.SQRT1_2;
+    }
+    const axis = snapRoad(vertical ? x : z);
+    return {
+      vertical,
+      axis,
+      along: vertical ? z : x,
+      dir: yaw === undefined ? 0 : sign(vertical ? cos(yaw) : sin(yaw)) || 1,
+      point: (along, side = 0) => vertical ? [axis + side, along] : [along, axis - side],
+    };
+  }
+
+  function world([x, z]) {
+    return [x + warp(z), z];
+  }
+
+  function curb(line, along, side) {
+    return world(line.point(along, side * (8.12 + avenue(line.axis / 128))));
+  }
+
+  function onBridge([x, z]) {
+    return bridgeAxis(x, z) !== null && arch(localZ(z)) > 0;
+  }
+
+  function district([x, z]) {
+    return districtNo(round((x - warp(z)) / span), round(z / span));
+  }
+
+  function destinationFor(line, pickup) {
+    if (sunrise?.active) return sunrise.destination(line, pickup);
+    const [x, z] = pickup;
+    const u = x - warp(z);
+    const a = line.vertical ? z : u;
+    if (career.episode === 0 && district(pickup) === 0) {
+      const straight = curb(line, a + 384 * line.dir, line.dir);
+      if (district(straight) === 0) return straight;
+    }
+    if (career.episode === Dispatch.chapters.length) {
+      // Move repeat fares around the current city, alternating cross streets and distances.
+      const turn = snapRoad(a) + line.dir * 128 * (3 + career.rides % 5);
+      const side = career.rides % 2 ? 1 : -1;
+      const travel = side * (128 * (2 + career.rides % 3) + 38);
+      const across = street(...line.point(turn, travel));
+      const stop = curb(across, across.along, sign(travel) * (line.vertical ? 1 : -1));
+      return onBridge(stop) ? curb(line, a + 1280 * line.dir, line.dir) : stop;
+    }
+
+    // The world repeats. Select the nearest copy of the authored stop, including
+    // when the driver has travelled to a different district from the pause menu.
+    const [blockX, blockZ] = passenger.block || [2, 0];
+    const column = round(u / span);
+    const row = round(z / span);
+    let closest = Infinity;
+    let best;
+    for (let i = column - 2; i <= column + 2; i++) {
+      for (let j = row - 4; j <= row + 4; j++) {
+        if (districtNo(i, j) !== career.episode) continue;
+        const targetX = i * span + blockX * 128;
+        let targetZ = j * span + blockZ * 128 + 38;
+        if (abs(targetX - u) + abs(targetZ - z) < 360) targetZ += blockZ > 0 ? -768 : 768;
+        const cost = abs(targetX - u) + abs(targetZ - z);
+        if (cost < closest) {
+          closest = cost;
+          best = curb(street(targetX, targetZ), targetZ, sign(targetZ - z) || 1);
+        }
+      }
+    }
+    return best;
+  }
+
   function newHail() {
-    let dir = Math.sign(cos(taxi.yaw)) || 1;
-    let a = Math.round((taxi.x - warp(taxi.z)) / 128) * 128,
-      b = taxi.z + dir * 72;
-    if (abs(delta(b)) < 17) b += dir * 27;
-    if (abs(sin(taxi.yaw)) > 0.71) {
-      dir = Math.sign(sin(taxi.yaw));
-      b = Math.round(taxi.z / 128) * 128 - dir * (8.12 + avenue(Math.round(taxi.z / 128)));
-      a = taxi.x - warp(b) + dir * 72;
-      if (abs(delta(a)) < 17) a += dir * 28;
-    } else a += dir * (8.12 + avenue(Math.round(a / 128)));
-    trip.target = [a + warp(b), b];
-    hailed = false;
-    trip.stopName = 'Пассажир';
-    waitTime = 0;
+    const line = street(taxi.x - warp(taxi.z), taxi.z, taxi.yaw);
+    const lead = max(88, abs(taxi.speed) * 4.1);
+    let along = line.along + line.dir * lead;
+    if (abs(delta(along)) < 28) along = snapRoad(along) + line.dir * 36;
+    const target = curb(line, along, line.dir);
+    if (onBridge(target)) {
+      quietTill = session.time + 0.5;
+      return;
+    }
+    passenger = sunrise?.active ? sunrise.request() : Dispatch.request(career);
+    destination = destinationFor(line, target);
+    const meters = abs(target[0] - destination[0]) + abs(target[1] - destination[1]);
+    trip.order = Dispatch.quote(sunrise?.active ? sunrise : career, passenger, district(destination), meters);
+    trip.guest = passenger.guest;
+    trip.target = target;
+    trip.stopName = passenger.name;
+    resetApproach();
   }
-  function destination() {
-    let i = Math.round((taxi.x - warp(taxi.z)) / span),
-      j = Math.round(taxi.z / span);
-    let sx = taxi.x - warp(taxi.z);
-    let q = [3, -2, 4, -4, 2, -3, 5, -5][trip.rides % 8];
-    if (abs(i * span + q * 128 - sx) < 180) q = -q;
-    let X = i * span + q * 128,
-      Z = (j + 1) * span + 32;
-    trip.target = [X + warp(Z) + 5.64 + avenue(Math.round(X / 128)), Z];
-    story = districtNo(i, j + 1);
-    trip.stopName = stops[story] + ' · ' + names[story];
-    trip.fare = 3.5;
-    distRide = 0;
+
+  function board() {
+    door();
+    resetApproach();
+    trip.target = destination;
+    trip.stopName = passenger.stop + ' · ' + Districts.names[trip.order.region];
+    trip.seatAt = session.time;
+    trip.sayAt = 0.8;
     trip.riding = true;
-    waitTime = 0;
-    seatPassenger();
+    trip.fare = Dispatch.payout(trip.order);
+    stats = {
+      seconds: 0, distance: 0, crashes: 0, lastCrash: -Infinity,
+      pace: 0, peak: 0, startDrift: bonus.driftPoints, spoken: false,
+    };
   }
+
+  function say(text) {
+    stories[trip.guest].text = text;
+    trip.sayAt = session.time - trip.seatAt;
+    words(text, max(4.5, text.length * 0.082));
+  }
+
+  function choose(choice) {
+    const order = trip.order;
+    if (session.rewinding || !trip.riding || !order.question || order.choice !== null) return false;
+    if (choice !== 0 && choice !== 1) return false;
+    order.choice = choice;
+    session.events.push({ type: 'choice', choice });
+    say(passenger.replies[choice]);
+    return true;
+  }
+
+  function rewind() {
+    resetApproach();
+    if (trip.riding && session.time - stats.lastCrash <= 1.5) {
+      stats.crashes--;
+      stats.lastCrash = -Infinity;
+      Dispatch.update(trip.order, stats);
+      trip.fare = Dispatch.payout(trip.order);
+    }
+  }
+
+  function followUp(order) {
+    if (!passenger.memory || order.choice === null || session.rewinding || trip.subtitle) return;
+    const [x, z] = trip.target;
+    const distance = hypot(taxi.x - x, taxi.z - z);
+    if (!stats.arriving && distance < 265 && distance > 105) {
+      stats.arriving = true;
+      say(passenger.arrival);
+    } else if (!stats.arriving && !stats.remembered && stats.seconds >= 28 && distance > 480) {
+      stats.remembered = true;
+      say(passenger.memory[career.choices[order.episode - 1]]);
+    }
+  }
+
+  function ride(dt) {
+    const order = trip.order;
+    stats.seconds = session.time - trip.seatAt;
+    if (!session.rewinding) {
+      const speed = abs(taxi.speed) * 3.6;
+      stats.distance += abs(taxi.speed) * dt;
+      if (speed >= 35 && speed <= 80) stats.pace = min(12, stats.pace + dt);
+      stats.peak = max(stats.peak, round(speed));
+      stats.drift = bonus.driftPoints - stats.startDrift;
+      stats.boosted ||= taxi.boost > 0.1;
+      stats.flow ||= bonus.flowTime > 0;
+      for (const event of session.events) {
+        if (event.type === 'landing' && event.clean) stats.landed = true;
+        if (event.type === 'impact' && event.impulse >= 5) {
+          stats.crashes++;
+          stats.lastCrash = session.time;
+        }
+      }
+    }
+    Dispatch.update(order, stats);
+    trip.fare = Dispatch.payout(order);
+    if (!stats.spoken && stats.seconds >= trip.sayAt) {
+      stats.spoken = true;
+      say(passenger.opening);
+    } else if (passenger.question && !order.question && stats.seconds >= 6 && session.time >= trip.subtitleTime) {
+      order.question = passenger.question;
+    } else followUp(order);
+  }
+
+  function finish() {
+    const order = trip.order;
+    const tip = trip.fare - order.base;
+    order.completed = tip > 0;
+    order.failed = !order.completed;
+    order.choice ??= 0;
+    trip.receipt = {
+      episode: order.episode,
+      title: order.title,
+      name: order.name,
+      guest: order.guest,
+      region: order.region,
+      base: order.base,
+      tip,
+      amount: trip.fare,
+      choice: order.choice,
+      clean: stats.crashes === 0,
+      distance: round(stats.distance),
+      seconds: round(stats.seconds),
+    };
+    trip.leaving = 4;
+    trip.exitPt = [taxi.x + cos(taxi.yaw) * 1.66, taxi.z - sin(taxi.yaw) * 1.66];
+    trip.target = null;
+    trip.earned += trip.fare;
+    trip.rides++;
+    trip.riding = false;
+    trip.subtitleTime = 0;
+    trip.stopName = localize('Поездка завершена', 'Ride complete');
+    session.events.push({ type: 'fare', amount: trip.fare });
+    if (sunrise?.active) sunrise.settle(trip.receipt);
+    else career.settle(trip.receipt);
+    door();
+  }
+
   function jobs(dt) {
     if (trip.subtitleTime <= session.time) trip.subtitle = '';
-    if (!trip.onDuty || session.race || session.practice) return;
+    if (!trip.onDuty || session.race || session.practice) {
+      if (trip.order && !trip.riding) restHail();
+      return;
+    }
     if (trip.leaving > 0) {
       trip.leaving = max(0, trip.leaving - dt);
       trip.doorOpen = clamp(min(4 - trip.leaving, trip.leaving - 3.03) * 4.5);
@@ -96,253 +278,186 @@ function createFares({ trip, session, taxi }, audio) {
     if (trip.boarding > 0) {
       trip.boarding = max(0, trip.boarding - dt);
       trip.doorOpen = clamp(min(1.47 - trip.boarding, trip.boarding) * 4.15);
-      if (trip.boarding === 0) {
-        door();
-        destination();
-      }
+      if (!trip.boarding) board();
       return;
     }
+    if (trip.riding) ride(dt);
+    if (session.rewinding) return;
     if (!trip.riding && taxi.viaduct !== null) {
-      if (trip.target) restHail(11);
+      if (trip.target) restHail();
       return;
     }
     if (!trip.target) {
-      waitingDist += abs(taxi.speed) * dt;
-      if (session.time >= quietTill && waitingDist > 85) {
-        newHail();
-        if (bridgeAxis(...trip.target) !== null && arch(localZ(trip.target[1])) > 0) restHail(8);
-      }
+      if (session.time >= quietTill && !taxi.airHeight) newHail();
       return;
     }
-    let d = hypot(trip.target[0] - taxi.x, trip.target[1] - taxi.z);
-    if (d < 24 && taxi.speed > 2) {
-      let c = trip.target[0] - warp(trip.target[1]),
-        v = abs(delta(c)) < abs(delta(trip.target[1]));
-      passSign = Math.sign(v ? cos(taxi.yaw) : sin(taxi.yaw));
-      passTarget = trip.target;
-      passRange = min(94, max(trip.riding ? 56 : 44, (taxi.speed * taxi.speed) / 45 + taxi.speed * 0.54));
-      passUntil = session.time + 6;
+    const [x, z] = trip.target;
+    const distance = hypot(x - taxi.x, z - taxi.z);
+    if (distance < 24 && taxi.speed > 2 && !taxi.airHeight && taxi.viaduct === null) {
+      const line = street(x - warp(z), z);
+      passed = {
+        dir: sign(line.vertical ? cos(taxi.yaw) : sin(taxi.yaw)),
+        range: min(94, max(passed?.range || 44, taxi.speed ** 2 / 32 + taxi.speed * 0.8)),
+        until: session.time + 6,
+      };
     }
     if (!trip.riding) {
-      if (d < 30 && !hailed) {
+      if (distance < 30 && !hailed) {
         hailed = true;
-        if (session.time - callAt > 110 && session.hails) {
-          callAt = session.time;
-          words('Такси!', 1.5);
-        }
+        if (session.hails) words(localize('Такси!', 'Taxi!'), 1.5);
       }
-      if (d > 125 || (hailed && d > 82 && !(trip.target === passTarget && session.time < passUntil))) {
-        restHail();
+      if (distance > 212 || (hailed && distance > 85 && !canStop())) {
+        restHail(1.5);
         return;
       }
-    } else {
-      distRide += abs(taxi.speed) * dt;
-      trip.fare = 3.5 + distRide * 0.015;
-      playScene();
     }
     waitTime = canStop() && abs(taxi.speed) < 2.4 ? waitTime + dt : 0;
-    if (waitTime > 0.23) {
-      VehiclePhysics.stop(taxi);
-      waitTime = 0;
-      if (!trip.riding) {
-        // A late stop brings the pickup to the same curb beside the stopped cab.
-        if (d > 9) {
-          let [u, w] = trip.target,
-            c = u - warp(w);
-          if (abs(delta(c)) < abs(delta(w))) {
-            w = taxi.z;
-            u = c + warp(w);
-          } else u = taxi.x;
-          trip.target = [u, w];
-        }
-        trip.boarding = 1.47;
-        trip.subtitleTime = 0;
-      } else {
-        trip.leaving = 4;
-        trip.exitPt = [taxi.x + cos(taxi.yaw) * 1.66, taxi.z - sin(taxi.yaw) * 1.66];
-        trip.target = null;
-        trip.earned += Math.round(trip.fare * 100) / 100;
-        session.events.push({ type: 'fare', amount: trip.fare });
-        trip.rides++;
-        trip.riding = false;
-        door();
-        trip.subtitleTime = 0;
-        trip.stopName = 'Поездка завершена';
+    if (waitTime <= 0.23) return;
+    VehiclePhysics.stop(taxi);
+    waitTime = 0;
+    if (trip.riding) finish();
+    else {
+      // For a late stop, let the waiting passenger walk up from the same curb.
+      if (distance > 9) {
+        const line = street(x - warp(z), z);
+        trip.target = line.vertical ? world([x - warp(z), taxi.z]) : [taxi.x, z];
       }
+      trip.boarding = 1.47;
+      trip.subtitleTime = 0;
     }
-  }
-  function duty() {
-    if (session.race || session.practice) return;
-    if (trip.riding || trip.boarding || trip.leaving) {
-      words('Сначала довези пассажира', 2, false);
-      return;
-    }
-    trip.onDuty = !trip.onDuty;
-    if (trip.onDuty) restHail(4);
-    else trip.target = null;
-    words(trip.onDuty ? 'На линии' : 'Свободная поездка', 1.6, false);
   }
 
-  // In grid coordinates north-south streets are straight. Transform back only for drawing.
   function canStop() {
-    if (!trip.target || taxi.viaduct !== null) return false;
-    let d = trip.target[1],
-      c = trip.target[0] - warp(d),
-      a = taxi.x - warp(taxi.z),
-      vertical = abs(delta(c)) < abs(delta(d));
-    let along = vertical ? taxi.z - d : a - c,
-      perp = vertical ? abs(a - snapRoad(c)) : abs(taxi.z - snapRoad(d));
-    let facing = vertical ? cos(taxi.yaw) : sin(taxi.yaw);
-    if (hypot(trip.target[0] - taxi.x, d - taxi.z) < 12) return true;
-    if (perp > 11.7 + avenue(Math.round((vertical ? c : d) / 128))) return false;
-    if (
-      trip.target === passTarget &&
-      session.time < passUntil &&
-      along * passSign >= 0 &&
-      abs(along) < passRange
-    )
-      return true;
-    return (
-      abs(along) < 13 || (abs(facing) > 0.5 && along * facing >= 0 && abs(along) < (trip.riding ? 56 : 44))
-    );
-  }
-  function pathTo() {
-    if (!trip.target || !trip.onDuty) return [];
-    let a = taxi.x - warp(taxi.z),
-      b = taxi.z,
-      c = trip.target[0] - warp(trip.target[1]),
-      d = trip.target[1];
-    let u = snapRoad(c),
-      v = snapRoad(d),
-      i = snapRoad(a),
-      j = snapRoad(b);
-    let vert = abs(a - i) < 17 && abs(b - j) < 17 ? abs(cos(taxi.yaw)) > 0.707 : abs(a - i) < abs(b - j);
-    let goalV = abs(c - u) < abs(d - v),
-      end = goalV ? [u, d] : [c, v],
-      out = [];
-    if (canStop())
-      return [
-        [a, b],
-        [c, d],
-      ];
-    let sign = Math.sign(vert ? cos(taxi.yaw) : sin(taxi.yaw)) || 1;
-    if (taxi.viaduct !== null) {
-      let t = localZ(b),
-        exit = sign > 0 ? 768 : 0,
-        origin = b - t;
-      for (let n = t; sign * (exit - n) > 0; n += sign * 7)
-        out.push([taxi.viaduct + (taxi.branch || Math.sign(a - taxi.viaduct) || 1) * fork(n), origin + n]);
-      a = i = taxi.viaduct;
-      b = j = origin + exit;
-      vert = true;
-    }
-    let start = vert ? [i, b] : [a, j];
-    out.push(start);
-    if (vert === goalV && (vert ? i === u : j === v)) return out.concat([end, [c, d]]);
-    let next = (n) => sign * 128 * Math.ceil((n * sign - 9) / 128);
-    let A = vert ? i : next(a),
-      B = vert ? next(b) : j;
-    if (
-      vert &&
-      bridgeAxis(i + warp(b), b) !== null &&
-      abs(a - i) < 7.53 &&
-      localZ(B) > 68 &&
-      localZ(B) < 700
-    ) {
-      let entrance = sign > 0 ? 68 : 700;
-      if (sign * (entrance - localZ(b)) >= 0) {
-        let lane = Math.sign(a - i) || 1;
-        for (let t = entrance; sign * (t - (sign > 0 ? 700 : 68)) < 0; t += sign * 8)
-          out.push([i + lane * fork(t), b - localZ(b) + t]);
-        B = b - localZ(b) + (sign > 0 ? 768 : 0);
-      }
-    }
-    out.push([A, B]);
-    // Re-evaluate the remaining legs on each map frame. Never require skipped checkpoints.
-    if (goalV) {
-      if (B === v || A === u || ((d - B) * sign <= 0 && vert)) out.push([u, B]);
-      else {
-        let L = B;
-        if (vert && abs(d - B) > 468 && abs(A - u) > 128)
-          L += sign * 128 * max(1, floor((abs(d - B) - 340) / 128));
-        if (L !== B) out.push([A, L]);
-        out.push([u, L]);
-      }
-    } else out.push([A, v]);
-    out.push(end, [c, d]);
-    return out;
+    if (!trip.target || taxi.viaduct !== null || taxi.airHeight > 0 || session.rewinding) return false;
+    const [x, z] = trip.target;
+    const line = street(x - warp(z), z);
+    const a = taxi.x - warp(taxi.z);
+    const along = (line.vertical ? taxi.z : a) - line.along;
+    const across = abs((line.vertical ? a : taxi.z) - line.axis);
+    if (across > 10 + avenue(line.axis / 128)) return false;
+    if (abs(along) < (session.arcade ? 20 : 15)) return true;
+    return !!passed && session.time < passed.until && along * passed.dir >= 0 && abs(along) < passed.range;
   }
 
-  // A miniature animated insert sits over the live, reversed road.
-  const stories = [
-    { text: 'По песку я хожу без ритма. А твой мотор слышно за километр.', id: 'PAUL' },
-    { text: 'Мёрф, я слышу. Ты только часы не выбрасывай.', id: 'COOPER' },
-    { text: 'Не бери. Майкл до сих пор думает, что я ему верю.', id: 'VITO' },
-    { text: 'Из двести тридцать седьмого не звонили? Я оставил там последнюю страницу.', id: 'JACK' },
-    { text: 'Я заплатил за двоих. Мама не любит, когда её считают багажом.', id: 'NORMAN' },
-    { text: 'Хэл, ты в прошлый раз тоже сказал, что это неисправность.', id: 'DAVE' },
-    { text: 'Генри смеялся, ещё когда я только открывал рот. А ты даже не моргнул.', id: 'TOMMY' },
-    { text: 'Запомни: Тихиро. Сэн пусть остаётся у Юбабы.', id: 'CHIHIRO' },
-    {
-      text: 'Если она попросит включить песню CHAM!, не включай. Там мой голос, и она это знает.',
-      id: 'MIMA',
-    },
-    {
-      text: 'Я назвала её Ханной. С любой стороны читается одинаково. Жаль, время так не читается.',
-      id: 'LOUISE',
-    },
-    { text: 'Я поставил на Гарнетта. Камень, видимо, поставил на тебя.', id: 'HOWARD' },
-    { text: 'Рик всегда говорил, что дублёра не видно. А ты, похоже, видишь нас обоих.', id: 'CLIFF' },
-    { text: 'Элай говорил, что слышит Бога. Пусть теперь скажет, что стучит под полом.', id: 'DANIEL' },
-    { text: 'Дженни рядом можно? Она на сиденье не полезет. Ну, если не позвать.', id: 'PADRAIC' },
-    { text: 'Кен, я же сказал: в башню я не полезу.', id: 'RAY' },
-    { text: 'Про Комнату забудь. Она исполняет то, чего ты хочешь, а не то, что ты скажешь.', id: 'STALKER' },
-    { text: 'Я Голди после той ночи нигде не видел. Почему у тебя в салоне её духи?', id: 'MARV' },
-    { text: 'В больнице было так же тихо. Худшее началось, когда мне ответили.', id: 'JIM' },
-    { text: 'Курц знал моё имя до того, как я представился. Ты тоже?', id: 'WILLARD' },
-    { text: 'Джерри считал, что мне рано в эфир. Слышишь? Они уже не согласны.', id: 'RUPERT' },
-  ];
-  function seatPassenger() {
-    trip.guest = trip.rides % stories.length;
-    trip.seatAt = session.time;
-    lastCue = -1;
-    trip.sayAt = [4, 4, 4.8, 3.4, 4.6, 4.5, 4.2, 4, 4.6, 5.2, 3.5, 4.7, 5, 4.75, 4.35, 4.2, 4, 5.5, 4.6, 5.8][
-      trip.guest
-    ];
-  }
-  function playScene() {
-    if (trip.guest < 0 || !trip.riding) return;
-    let t = session.time - trip.seatAt;
-    let cues = {
-      2: [[2.46, 'ring']],
-      3: [[0.48, 'door']],
-      4: [[1.73, 'door']],
-      9: [
-        [1, 'rubber'],
-        [3.93, 'rubber'],
-      ],
-      14: [[3.4, 'bell']],
-      15: [[3.1, 'metal']],
-      17: [[3.36, 'breath']],
-      19: [
-        [0.81, 'clap'],
-        [4.7, 'clap'],
-      ],
-    };
-    for (let [at, k] of cues[trip.guest] || [])
-      if (lastCue < at && t >= at)
-        playFX(
-          k,
-          k === 'rubber' ? 0.08 : 0.3,
-          k === 'bell' ? 0.79 : 1,
-          0,
-          k === 'clap' ? (at > 4 ? 0.17 : 3.37) : k === 'breath' ? 2.1 : k === 'bell' ? 2.2 : 0.59,
-        );
-    if (lastCue < trip.sayAt && t >= trip.sayAt) {
-      let s = stories[trip.guest].text;
-      words(s, max(6, s.length * 0.094), true);
+  // Streets meet once per block. Try the two possible elbows between a pair
+  // of crossings and keep the shortest drive without a U-turn or a turn on a deck.
+  function plan(from, to) {
+    const start = from.point(from.along);
+    const end = to.point(to.along);
+    const sameStreet = from.vertical === to.vertical && from.axis === to.axis;
+    const onDeck = taxi.viaduct !== null;
+    if (sameStreet && (!onDeck || (to.along - from.along) * from.dir > 0)) return [start, end];
+    const first = onDeck
+      ? from.along - localZ(from.along) + (from.dir > 0 ? 768 : 0)
+      : from.dir * Math.ceil((from.dir * from.along - 9) / 128) * 128;
+    if (sameStreet) {
+      // On the wrong carriageway, leave the deck before turning back.
+      const last = snapRoad(to.along - from.dir * 80);
+      const offset = (taxi.branch || from.dir) * 128;
+      return [start, from.point(first), from.point(first, offset), to.point(last, offset), to.point(last), end];
     }
-    lastCue = t;
+    const last = snapRoad(to.along);
+    let best;
+    let score = Infinity;
+    function consider(points) {
+      const path = [start];
+      let cost = 0;
+      for (const point of points) {
+        const [x, z] = point;
+        const [a, b] = path.at(-1);
+        const distance = abs(x - a) + abs(z - b);
+        if (distance < 0.001) continue;
+        if (cost + distance >= score) return;
+        if (path.length > 1) {
+          const [u, v] = path.at(-2);
+          if (x === u || z === v) {
+            if ((a - u) * (x - a) + (b - v) * (z - b) < 0) return;
+            path.pop();
+          } else {
+            if (onBridge(world([a, b]))) return;
+            cost += 65;
+          }
+        }
+        path.push(point);
+        cost += distance;
+      }
+      // Leave space after the last turn to spot the marker and brake.
+      const [x, z] = path.at(-2);
+      if (abs(end[0] - x) + abs(end[1] - z) < 110) cost += 75;
+      if (cost < score) {
+        best = path;
+        score = cost;
+      }
+    }
+    // Seven crossings are enough to clear even the entire Kowloon viaduct.
+    for (let i = 0; i <= 7; i++) {
+      const entry = from.point(first + i * from.dir * 128);
+      for (let j = -2; j <= 2; j++) {
+        const exit = to.point(last + j * 128);
+        consider([entry, [entry[0], exit[1]], exit, end]);
+        consider([entry, [exit[0], entry[1]], exit, end]);
+      }
+    }
+    return best;
   }
-  return { duty, jobs, canStop, restHail, resetJob, pathTo, stories };
+
+  function pathTo() {
+    if (!trip.target || !trip.onDuty || session.race || session.practice) return [];
+    const a = taxi.viaduct ?? taxi.x - warp(taxi.z);
+    const b = taxi.z;
+    const target = [trip.target[0] - warp(trip.target[1]), trip.target[1]];
+    if (canStop()) return [[a, b], target];
+    let nearest = Infinity;
+    let start, next;
+    if (route) {
+      for (let i = 1; i < route.length; i++) {
+        const [x, z] = route[i - 1];
+        const [u, v] = route[i];
+        const p = clamp(a, min(x, u), max(x, u));
+        const q = clamp(b, min(z, v), max(z, v));
+        const distance = hypot(a - p, b - q);
+        if (distance < nearest) {
+          nearest = distance;
+          start = [p, q];
+          next = i;
+        }
+      }
+    }
+    // Keep turns fixed while approaching. Only plan anew after missing the road.
+    if (nearest > 19) {
+      const yaw = taxi.viaduct === null ? taxi.yaw : cos(taxi.yaw) < 0 ? Math.PI : 0;
+      route = plan(street(a, b, yaw), street(...target));
+      start = route[0];
+      next = 1;
+    }
+    const points = [start];
+    for (let i = next; i < route.length; i++) {
+      const [x, z] = points.at(-1);
+      const [u, v] = route[i];
+      if (x === u && x % span === 0 && z !== v) {
+        const dir = sign(v - z);
+        const lane = taxi.branch || sign(taxi.x - warp(taxi.z) - x) || dir;
+        const first = Math.round(min(z, v) / span);
+        const last = Math.round(max(z, v) / span);
+        for (let row = dir > 0 ? first : last; row >= first && row <= last; row += dir) {
+          if (districtNo(x / span, row) !== 2) continue;
+          const beginning = row * span + 202;
+          const ending = row * span + 566;
+          const entry = dir > 0 ? max(beginning, z) : min(ending, z);
+          const exit = dir > 0 ? min(ending, v) : max(beginning, v);
+          if (dir * (exit - entry) <= 0) continue;
+          if (entry === z && taxi.viaduct !== null) points.pop();
+          for (let p = entry; dir * (exit - p) > 0; p += dir * 12) {
+            points.push([x + lane * fork(localZ(p)), p]);
+          }
+          points.push([x, exit]);
+        }
+      }
+      points.push(route[i]);
+    }
+    points.push(target);
+    return points;
+  }
+
+  return { duty, jobs, canStop, restHail, resetJob, pathTo, stories, choose, rewind };
 }

@@ -150,7 +150,8 @@ void main() {
   }
   float l=dot(c,luminance);
   vec3 graded=c;
-  graded+=hollywood*(c*vec3(.12,-.015,-.16)+vec3(.017,.005,-.004));
+  float shadow=1.-smoothstep(.056,.39,l);
+  graded+=hollywood*(c*vec3(.066,.011,-.042)+vec3(.002,.016,.041)*shadow);
   graded+=hk*(c*vec3(-.092,.106,.066)+vec3(.01,.025,.015)*(1.-smoothstep(.1,.45,l)));
   graded+=vegas*(c*vec3(.19,.035,-.19)+vec3(.014,.004,0.));
   graded+=bruges*(mix(c,vec3(l),.36)*vec3(.88,.947,.99)+vec3(.055,.067,.077)-c);
@@ -190,7 +191,7 @@ void main() {
   if(drop.a>.001) c=lensTint(c,drop);
   vec2 cell=gl_FragCoord.xy*min(1.,1150./size.y)+floor(time*24.)*vec2(32.8,67.3);
   float grain=random(floor(cell))+random(floor(cell*.683))-.998;
-  c+=grain*(.042+.076*sqrt(max(l,0.))+.028*mono)*finish.y;
+  c+=grain*(.033+.069*sqrt(max(l,0.))+.028*mono)*finish.y;
   float silver=clamp((dot(c,luminance)-.32)*1.37+.29,0.,1.);
   c=mix(c,vec3(silver),mono);
   c*=1.-min(.35,.29*tunnel+.2*shock.x*edge);

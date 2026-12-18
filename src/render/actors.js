@@ -1,7 +1,7 @@
 'use strict';
 
 function createActorRenderer(
-  { session, taxi, weather, trafficState, trip, camera },
+  { session, taxi, weather, trafficState, trip, camera, career },
   gl,
   programs,
   models,
@@ -108,14 +108,14 @@ function createActorRenderer(
     tracks.draw();
     gl.uniform1i(loc(solid, 'vehicle'), 1);
     if (weather.anime > 0.01) skylineRobots(pose);
-    for (const [a, b, r, id, h, p, stopping, visibility = 1, lean, origin] of trafficState.cars) {
-      gl.uniform2f(loc(solid, 'trafficFX'), Number(!!stopping), 1 - visibility);
+    for (const [a, b, r, id, h, p, stopping, visibility = 1, lean, origin, ghost = 0] of trafficState.cars) {
+      gl.uniform3f(loc(solid, 'trafficFX'), Number(!!stopping), max(1 - visibility, 0.63 * ghost), ghost);
       if (origin != null) {
         orient(VehicleBody.axes({ yaw: r, pitchCar: p, lean }));
         pose(fleet[id], a, b, r, 3, h, origin);
       } else pose(fleet[id], a, b, r, 0, h, p);
     }
-    gl.uniform2f(loc(solid, 'trafficFX'), 0, 0);
+    gl.uniform3f(loc(solid, 'trafficFX'), 0, 0, 0);
     for (let T of near) {
       for (let [a, b, dir, side, f, k] of T.crowds) {
         if (sq(a - taxi.x) + sq(b - taxi.z) > sq(67)) continue;
@@ -124,23 +124,20 @@ function createActorRenderer(
           h = sin(q) * 14.83;
         let X = a + (dir ? h : warp(b + h) - warp(b)),
           Z = b + (dir ? 0 : h);
-        pose(pedestrians[floor(session.time * 8 + f) % 8], ...avoidTaxi(X, Z), (dir ? PI * 0.5 : 0) + dir2);
+        const curb = weather.region === 4 ? 0.236 : 0.117;
+        pose(pedestrians[floor(session.time * 8 + f) % 8], ...avoidTaxi(X, Z), (dir ? PI * 0.5 : 0) + dir2, 0, curb);
       }
-      if (!rear)
-        for (let [a, b] of T.actors) {
-          let green = mod(session.time + floor(a * 0.015) * 3, 17) > 8;
-          trafficState.flow.push([
-            a,
-            green ? 4.56 : 5.33,
-            b + (b > taxi.z ? -0.23 : 0.23),
-            green ? 0.08 : 1.36,
-            green ? 1.309 : 0.042,
-            green ? 0.619 : 0.007,
-            0.963,
-            0.98,
-            1,
-          ]);
+      if (!rear) {
+        for (const { x, z, horizontal, side, i, j } of T.actors) {
+          const facing = horizontal ? x - taxi.x : z - taxi.z;
+          const across = horizontal ? z - taxi.z : x - taxi.x;
+          if (side * facing < abs(across) * 0.8) continue;
+          const green = greenSignal(trafficState.signalTime ?? session.time, i, j, horizontal, trafficState.firstRide);
+          const tint = green ? [0.053, 1.33, 0.717] : [1.71, 0.064, 0.009];
+          const y = green ? 5.994 : 6.896;
+          trafficState.flow.push([x, y, z, ...tint, 0.244, 0.244, 0], [x, y, z, ...tint, 0.943, 0.943, 1]);
         }
+      }
     }
     if (trip.target && !trip.riding && trip.onDuty) {
       let [a, b] = avoidTaxi(...trip.target);
@@ -157,17 +154,29 @@ function createActorRenderer(
         a = lerp(a, door[0], u);
         b = lerp(b, door[2], u);
       }
-      if (hypot(a - taxi.x, b - taxi.z) < 105)
-        pose(passengerMesh(trip.rides % 20, !trip.boarding), a, b, Math.atan2(taxi.x - a, taxi.z - b), 2);
+      if (hypot(a - taxi.x, b - taxi.z) < 105) {
+        const curb = weather.region === 4 ? 0.24 : 0.131;
+        pose(
+          passengerMesh(trip.guest, !trip.boarding),
+          a,
+          b,
+          Math.atan2(taxi.x - a, taxi.z - b),
+          2,
+          curb * (trip.boarding ? trip.boarding / 1.47 : 1),
+        );
+      }
     }
     if (trip.leaving > 0)
       pose(
-        passengerMesh(mod(trip.rides - 1, 20), false),
+        passengerMesh(trip.guest, false),
         ...avoidTaxi(trip.exitPt[0], trip.exitPt[1] + (4 - trip.leaving) * 1.12),
         0,
       );
     if (rear) return;
     const spec = taxi.handling;
+    const [paint, stripe] = Materials.liveries[camera.previewPaint ?? career?.paint] || Materials.liveries[0];
+    gl.uniform3fv(loc(solid, 'cabPaint'), paint);
+    gl.uniform3fv(loc(solid, 'cabStripe'), stripe);
     const frame = VehicleBody.axes(taxi);
     orient(frame);
     gl.uniform4f(loc(solid, 'axle'), spec.halfTrack, spec.frontAxle, spec.originHeight, spec.rearAxle);
@@ -177,6 +186,11 @@ function createActorRenderer(
       taxi.wheels.map((wheel) => wheel.rotation),
     );
     gl.uniform3fv(loc(solid, 'steeringHub'), models.steeringHub);
+    if (camera.mode === 3 && !camera.shooting) {
+      const [x, y] = models.gaugeCenter;
+      gl.uniform4f(loc(solid, 'dials'), x - models.gaugeSpacing, x + models.gaugeSpacing, y, taxi.engineRPM / 7000);
+      gl.uniform1i(loc(solid, 'fareCents'), Math.round(trip.fare * 100));
+    }
     gl.uniform1f(loc(solid, 'wheelAngle'), taxi.steerAngle);
     gl.uniform4fv(
       loc(solid, 'wheelTravel'),

@@ -26,10 +26,11 @@ function sampleControls(down, until) {
 }
 
 function createDriving(
-  { taxi, session, trip, bonus, weather, camera, trafficState },
+  { taxi, session, trip, bonus, weather, camera, trafficState, career, sunrise },
   audio,
   rewards,
   cityTiles,
+  stunts,
 ) {
   const { exp, max, min } = Math;
   const { lerp } = GameMath;
@@ -46,6 +47,7 @@ function createDriving(
     'pitchCar',
     'lean',
     'spring',
+    'airHeight',
     'elevation',
     'deckSlope',
     'steer',
@@ -60,6 +62,7 @@ function createDriving(
   let remainder = 0;
 
   function resetDrive() {
+    stunts?.reset();
     remainder = 0;
     hasPrevious = false;
     shifted = false;
@@ -96,13 +99,24 @@ function createDriving(
   }
 
   function drive(dt, until, time) {
-    const { KeyW, KeyS, KeyD, KeyA, Space, ShiftLeft } = sampleControls(session.down, until);
+    const keys = sampleControls(session.down, until);
+    const pad = session.pad;
+    const KeyW = max(keys.KeyW || 0, pad?.gas || 0);
+    const KeyS = max(keys.KeyS || 0, pad?.brake || 0);
+    const turn = (keys.KeyD || 0) - (keys.KeyA || 0) || pad?.turn || 0;
+    const Space = keys.Space || pad?.handbrake;
+    const ShiftLeft = keys.ShiftLeft || pad?.nitro;
+    if (stunts?.beforeStep()) {
+      shifted = false;
+      return true;
+    }
     if (taxi.viaduct !== null) {
       taxi.elevation = arch(localZ(taxi.z));
       taxi.deckSlope = incline(taxi.z);
     }
     const surface = { rain: weather.wetRoad, ice: weather.icyRoad, roadAt };
     if (trip.boarding > 0 || trip.leaving > 3.05 || (session.race && time < session.race.go)) {
+      stunts?.phantom(false);
       shifted = false;
       const rpm = taxi.engineRPM;
       VehiclePhysics.step(taxi, {}, surface, dt);
@@ -114,14 +128,17 @@ function createDriving(
     surface.collide = collide;
     const handbrake = Boolean(Space);
     const nitro = updateNitro(dt, ShiftLeft, handbrake || KeyS);
-    const gas = nitro || KeyW ? 1 : 0;
+    stunts?.phantom(nitro);
+    const gas = nitro ? 1 : KeyW;
     const previousGear = taxi.gear;
+    const previousSpeed = taxi.speed;
     const next = VehiclePhysics.step(
       taxi,
       {
         throttle: gas,
         reverse: KeyS || 0,
-        turn: (KeyD || 0) - (KeyA || 0),
+        turn,
+        arcade: session.arcade,
         handbrake,
         nitro,
         gearChange: shifted && camera.mode !== 3,
@@ -133,6 +150,11 @@ function createDriving(
     if (shifted) playFX('door', 0.115, 1.72, 0, 0.127, 0, 970);
     const wasRaised = taxi.curbLevel > 0.48;
     Roads.place(taxi, next.x, next.z, session.practice);
+    if (career?.kit === 'regen' && !sunrise?.active && KeyS && !taxi.airHeight && previousSpeed > 40 / 3.6) {
+      const recovered = GameMath.clamp(previousSpeed - taxi.speed, 0, 20 * dt);
+      taxi.nitro = min(1, taxi.nitro + recovered * 0.017);
+    }
+    stunts?.afterStep();
     const isRaised = taxi.curbLevel > 0.48;
     if (wasRaised !== isRaised && time - taxi.curbTimer > 0.37) {
       taxi.curbTimer = time;
@@ -144,7 +166,7 @@ function createDriving(
     const obstacles = Roads.obstacles(car, travel, near, session.practice);
     if (session.trafficOn && !session.practice) {
       for (const other of trafficState.yieldingCars.values()) {
-        if (VehicleHull.nearby(car, other, travel)) obstacles.push(VehicleHull.traffic(other));
+        if (!other.phased && VehicleHull.nearby(car, other, travel)) obstacles.push(VehicleHull.traffic(other));
       }
     }
     return VehicleCollision.move(car, body, ticks, obstacles, roadAt, dent);
@@ -161,8 +183,8 @@ function createDriving(
         hasPrevious = true;
       }
       const age = remainder + (steps - 1 - i) * step;
-      if (drivePlayer) drive(step, frameTime - age * 1000, session.time - age);
-      advanceTraffic?.(step);
+      const rewound = drivePlayer && drive(step, frameTime - age * 1000, session.time - age);
+      if (!rewound) advanceTraffic?.(step);
     }
     return max(0, remainder / step);
   }

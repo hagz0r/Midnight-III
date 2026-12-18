@@ -1,7 +1,7 @@
 'use strict';
 
 function createDistrictBuilder(geometry) {
-  const { buf, pole, box, label, quad, mesh } = geometry;
+  const { vertex, pole, box, label, quad, mesh } = geometry;
   const { sin, cos, PI, floor, abs, min, hypot, max } = Math;
   const { metal, black, amber, ink, lightRed, cream, lemon, jade, rose, blue, snow } = Materials;
   const { rng, TAU } = GameMath;
@@ -18,23 +18,24 @@ function createDistrictBuilder(geometry) {
         [-0.052, 0.12, 0],
         [0.06, 0.12, 0.035],
         [0.12, top, 0.13],
+        [0.105, top, 0.13],
       ]) {
-        buf.push(a + dx, y, b + dz, 0, 1, 0, 0.39, 0.33, 0.16, 0, (y - 0.12) * 3, 27);
+        vertex(a + dx, y, b + dz, 0, 1, 0, 0.39, 0.33, 0.16, 0, (y - 0.12) * 3, 27);
       }
     }
   }
   function shadow(x, z, w, d) {
-    for (let i of [0, 1, 2, 0, 2, 3]) {
+    for (let i = 0; i < 4; i++) {
       let a = i === 1 || i === 2 ? 1 : -1,
         b = i > 1 ? 1 : -1;
-      buf.push(x + a * w, 0.015, z + b * d, 0, 1, 0, 1, 1, 1, a, b, 10);
+      vertex(x + a * w, 0.015, z + b * d, 0, 1, 0, 1, 1, 1, a, b, 10);
     }
   }
   function tree(x, z, h) {
     shadow(x, z, h * 0.38, h * 0.42);
     let w = h * 0.538;
-    for (let i of [0, 1, 2, 0, 2, 3])
-      buf.push(x, i > 1 ? h : 0, z, w, 0, 0, 1, 1, 1, (i == 0 || i == 3 ? -0.5 : 0.5) * w, i > 1 ? 0 : 1, 7);
+    for (let i = 0; i < 4; i++)
+      vertex(x, i > 1 ? h : 0, z, w, 0, 0, 1, 1, 1, (i == 0 || i == 3 ? -0.5 : 0.5) * w, i > 1 ? 0 : 1, 7);
   }
   function lamp(x, z, a) {
     fixtures.push({ x, z, r: 0, hw: 0.16, hl: 0.16, material: 'LAMP_POST' });
@@ -50,6 +51,27 @@ function createDistrictBuilder(geometry) {
     box(x, 7.236, z, 0.39, 0.073, 0.84, amber, 4, a);
     lights.push([x, 7.17, z, 0.512, 0.465, 0.256, 4.5, 4.5, 1]);
     poles.push([x, 7.17, z]);
+  }
+  function signals(i, j) {
+    const z = j * 128;
+    const x = i * 128 + warp(z);
+    for (const side of [-1, 1]) {
+      const dx = side * (13.8 + avenue(i));
+      const dz = -side * (13.8 + avenue(j));
+      const head = [x + 3.2 * side, 7.22, z - 3.2 * side];
+      pole([x + dx, 9.18, z + dz], head, 0.036, metal, 1, 0.036, 4);
+      pole(head, [x, 7.09, z], 0.036, metal, 1, 0.036, 4);
+      box(head[0], 6.473, head[2], 0.56, 1.503, 0.56, black);
+      for (const horizontal of [false, true]) {
+        const xFace = head[0] + (horizontal ? -side * 0.304 : 0);
+        const zFace = head[2] + (horizontal ? 0 : side * 0.304);
+        for (const y of [5.994, 6.445, 6.896]) {
+          pole([xFace, y, zFace], [head[0], y, head[2]], 0.207, metal, 1, 0.212, 8);
+          box(xFace, y + 0.218, zFace, 0.52, 0.045, 0.52, ink);
+        }
+        actors.push({ x: xFace, z: zFace, horizontal, side: horizontal ? side : -side, i, j });
+      }
+    }
   }
   function sign(x, y, z, angle, w, h, id, col) {
     let u = cos(angle),
@@ -75,6 +97,37 @@ function createDistrictBuilder(geometry) {
       0,
     ]);
     lamps.push([[x, y, z], col.map((c) => c * 0.62)]);
+  }
+  function marquee(at, angle, palace) {
+    const trim = palace ? rose : amber;
+    const panel = (y, d, w, h, depth, tint, kind = 1) =>
+      box(...at(0, y, d), w, h, depth, tint, kind, angle);
+    panel(3.21, 1.53, 12.35, 0.39, 3.28, ink);
+    panel(3.35, 3.19, 12.42, 0.069, 0.17, trim, 4);
+    panel(3.068, 3.19, 12.42, 0.044, 0.17, cream, 4);
+    for (let k = -12; k <= 12; k++) {
+      const bulb = at(k * 0.482, 3.216, 3.19);
+      box(...bulb, 0.124, 0.121, 0.133, cream, 4, angle);
+      lights.push([...bulb, 0.77, 0.557, 0.231, 0.53, 0.53, 1]);
+    }
+    for (const side of [-1, 1]) {
+      for (const t of [0, 0.287, 0.588])
+        box(...at((5.75 - t) * side, 5.19, 0.52), 0.116, 4.71 - t * 1.91, 0.119, trim, 4, angle);
+      box(...at(4.611 * side, 1.438, 0.38), 0.42, 2.88, 0.45, metal, 2, angle);
+      box(...at(4.611 * side, 1.438, 0.62), 0.095, 2.88, 0.19, trim, 4, angle);
+      for (const d of [1, 2.1]) {
+        const lamp = at(side * 2.43, 2.995, d);
+        box(...lamp, 1.21, 0.034, 0.19, cream, 4, angle);
+        lights.push([...lamp, 0.33, 0.205, 0.098, 2.34, 1.21, 0]);
+      }
+    }
+    if (palace) {
+      for (let i = 0; i < 4; i++) {
+        panel(5.47 + i * 0.34, 0.46, 9.02 - i * 1.29, 0.101, 0.18, i % 2 ? trim : cream, 4);
+      }
+      sign(...at(0, 8.19, 1.69), angle, 10.77, 2.37, 6, cream);
+      for (const x of [-4.3, 4.3]) pole(at(x, 6.99, 0.018), at(x, 6.99, 1.71), 0.126, ink);
+    }
   }
   function block(X, Z, dir, s, r, D, k, dark, stop) {
     if (!(D === 7 && k === 5 && s === 1 && !dir))
@@ -121,7 +174,7 @@ function createDistrictBuilder(geometry) {
     B(0, 3.42, 0.1, W + 0.27, 0.236, 0.47, C);
     for (let b of [-6, 6]) B(b, H / 2, 0.073, 0.243, H, 0.285, C);
     if (D == 0 || D == 2 || D == 3) {
-      let col = [lightRed, cream, lemon, jade, lightRed][floor(r() * 5)],
+      let col = [lightRed, cream, lemon, jade, blue][floor(r() * 5)],
         id = floor(r() * 8);
       if (D == 2) {
         id += 16;
@@ -139,7 +192,11 @@ function createDistrictBuilder(geometry) {
         col = jade;
         id = 2;
       }
+      if (D === 0 && dir) {
+        col = [blue, rose, cream, jade, rose, cream, blue, lemon][k];
+      }
       if (stop) id = D === 0 ? 5 : D === 2 ? 19 : 33;
+      if (stop && D === 0) col = lemon;
       let h = D == 3 ? 2.29 : 1.59;
       sign(...at(0, 3.79 + h * 0.47, 0.484), a, D == 3 ? 11.44 : 9.37, h, id, col);
       B(0, 3.11, 0.832, W, 0.256, 1.77, ink);
@@ -155,12 +212,15 @@ function createDistrictBuilder(geometry) {
               ? [lemon, rose, blue][floor(r() * 3)]
               : k === 1
                 ? lightRed
-                : [lightRed, jade, cream][floor(r() * 3)];
+                : [rose, jade, blue][floor(r() * 3)];
+        if (D === 0 && dir && s < 0 && k === 1) clr = jade;
         sign(...at(-3.79, 7.88, 1.91), a + PI / 2, 1.66, high, txt, clr);
         for (let h of [5.6, 10]) B(-3.79, h, 1, 0.116, 0.105, 2, metal);
       }
       if (D == 0) {
-        if ((floor(abs(X + Z) / 17) + k) % 3 === 1) {
+        const theatre = stop || (dir && k === 2 && s < 0);
+        if (theatre) marquee(at, a, stop);
+        else if ((floor(abs(X + Z) / 17) + k) % 3 === 1) {
           for (let n = -3; n <= 3; n++)
             B(n * 1.65, 2.93, 1.04, 1.61, 0.47, 1.99, n % 2 ? ink : [0.52, 0.21, 0.11]);
           B(0, H + 0.29, -6, 13.57, 0.48, 13.54, C);
@@ -290,11 +350,21 @@ function createDistrictBuilder(geometry) {
     }
     pole([X, 33, Z], [X, 39, Z], 3.54, stone, 13, 3.54, 8);
     pole([X, 39, Z], [X, 47, Z], 3.84, metal, 1, 0.05, 8);
-    for (let s of [-1, 1]) {
-      pole([X, 28, Z + s * 3.68], [X, 28, Z + s * 3.89], 1.99, ink, 1, 1.99, 24);
-      pole([X, 28, Z + s * 3.91], [X, 28, Z + s * 3.96], 1.74, cream, 4, 0, 24);
-      pole([X, 28, Z + s * 4], [X + 0.67, 29, Z + s * 4], 0.081, ink);
-      pole([X, 28, Z + s * 4], [X - 1, 28, Z + s * 4], 0.072, ink);
+    // At every approach the hands are stopped at the frequency on the tape.
+    for (let side = 0; side < 4; side++) {
+      const a = PI * side / 2;
+      const face = (angle, distance, depth = 4) => [
+        X + sin(a) * depth - cos(a) * distance * sin(angle),
+        28 + distance * cos(angle),
+        Z + cos(a) * depth + sin(a) * distance * sin(angle),
+      ];
+      pole(face(0, 0, 3.45), face(0, 0, 3.91), 1.99, ink, 1, 1.99, 24);
+      pole(face(0, 0, 3.91), face(0, 0, 3.94), 1.93, lemon, 4, 0, 24);
+      pole(face(0, 0, 3.94), face(0, 0, 3.96), 1.74, cream, 4, 0, 24);
+      for (let mark = 0; mark < 12; mark++)
+        pole(face(PI * mark / 6, 1.39), face(PI * mark / 6, 1.609), 0.059, ink);
+      pole(face(0, 0), face(TAU * (2 + 17 / 60) / 12, 1.112), 0.091, ink);
+      pole(face(0, 0), face(TAU * 17 / 60, 1.463), 0.069, ink);
     }
   }
   function palm(X, Z, r) {
@@ -323,6 +393,100 @@ function createDistrictBuilder(geometry) {
     box(X, 7.99, Z, 18.72, 0.513, 0.779, ink);
     box(X, 6.59, Z, 19.47, 0.37, 0.54, metal);
     box(X, 7.37, Z, 1.36, 1.49, 0.47, black);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 4; i++) {
+        const x = X + (4.38 + i * 0.85) * side;
+        const height = 0.52 + i * 0.177;
+        pole([x, 6.56, Z], [x, 6.35, Z], 0.044, ink);
+        pole([x, 6.35, Z], [x, 6.35 - height, Z], 0.245, cream, 4, 0.263, 9);
+        box(x, 6.35 - height, Z, 0.41, 0.1, 0.416, black);
+      }
+    }
+  }
+  function garland(x, z, width, district) {
+    const point = (t) => [x, 7.51 + t * t * 1.58, z + width * t];
+    for (let k = -10; k < 10; k++) {
+      const p = point(k * 0.1);
+      pole(p, point((k + 1) * 0.1), 0.023, ink, 1, 0.023, 4);
+      if (district === 1) {
+        box(p[0], p[1] - 0.139, p[2], 0.123, 0.227, 0.139, amber, 4);
+        lights.push([p[0], p[1] - 0.12, p[2], 1.014, 0.673, 0.367, 1.26, 1.26, 1]);
+      } else if (district === 2 && k % 2) {
+        pole(p, [x, p[1] - 0.715, p[2]], 0.358, lightRed, 4, 0.373, 10);
+        box(x, p[1] - 0.725, p[2], 0.534, 0.099, 0.546, amber, 4);
+        box(x, p[1] - 0.937, p[2], 0.069, 0.423, 0.069, lightRed, 4);
+        lights.push([x, p[1] - 0.39, p[2], 1.08, 0.154, 0.041, 1.533, 1.503, 0]);
+      } else if (district === 7) {
+        const end = point((k + 1) * 0.1);
+        const tip = [x + 0.39, p[1] - 1.27, p[2] + width * 0.05];
+        quad(p, end, tip, tip, [jade, lemon, cream, lightRed][Math.abs(k) % 4], 4);
+      }
+    }
+  }
+  function ferryCrane(x, z) {
+    const steel = [0.307, 0.455, 0.493];
+    for (const side of [-1, 1]) {
+      box(x + side * 4, 28, z, 1.216, 56, 1.37, steel, 2);
+      pole([x + side * 4, 56, z], [x, 68, z], 0.506, steel, 2);
+      pole([x, 68, z], [x, 56, z + side * 24], 0.148, steel, 2);
+    }
+    box(x, 56, z, 10, 1.526, 5, steel);
+    box(x, 56, z, 1.513, 1.38, 51, steel);
+    box(x, 56.74, z, 1.55, 0.195, 50.84, jade, 4);
+    box(x, 54, z + 4, 2.814, 2.88, 3.5, amber, 4);
+    lights.push([x, 68, z, 1.21, 0.085, 0.013, 1.83, 1.83, 1]);
+  }
+  function bigWheel(x, z) {
+    const hub = [x, 22, z];
+    const point = (angle, r) => [x, 22 + cos(angle) * r, z + sin(angle) * r];
+    for (const side of [-1, 1]) {
+      pole([x, 0, z + 7 * side], hub, 0.47, lemon, 4, 0.36);
+      pole([x + 0.091, 0, z + 7 * side], hub, 0.194, cream, 4, 0.12);
+    }
+    for (let i = 0; i < 48; i++) {
+      const a = TAU * i / 48, b = TAU * (i + 1) / 48;
+      pole(point(a, 18.5), point(b, 18.5), 0.174, rose, 4);
+      pole(point(a, 17.4), point(b, 17.4), 0.077, cream, 4);
+      if (i % 3) continue;
+      pole(hub, point(a, 18.43), 0.086, lemon, 4);
+      box(...point(a, 18.64), 1.71, 1.66, 1.72, i % 2 ? lightRed : amber, 4);
+      lights.push([...point(a, 18.92), 0.85, 0.33, 0.047, 2.2, 2.2, 1]);
+    }
+    pole([x - 1.16, 22, z], [x + 1.16, 22, z], 2.318, lightRed, 4, 2.318, 24);
+    pole([x + 1.16, 22, z], [x + 1.19, 22, z], 2.318, cream, 4, 0, 24);
+  }
+  function broadcastTower(x, z) {
+    const corner = (side, y, w) => [x + sin(side * PI / 2) * w, y, z + cos(side * PI / 2) * w];
+    for (let side = 0; side < 4; side++) pole(corner(side, 0, 12), corner(side, 16, 12), 0.598, ink);
+    for (let tier = 0; tier < 7; tier++) {
+      const w = 12 - tier * 1.57;
+      const h = 16 + tier * 8;
+      const tint = tier % 2 ? cream : lightRed;
+      for (let side = 0; side < 4; side++) {
+        const a = corner(side, h, w);
+        pole(a, corner(side, h + 8, w - 1.57), 0.42, tint, 4, 0.39, 4);
+        pole(a, corner(side + 1, h + 8, w - 1.57), 0.173, tint, 4, 0.171, 4);
+      }
+    }
+    for (const y of [45, 68]) {
+      const w = y === 45 ? 9.11 : 4.65;
+      pole([x, y, z], [x, y + 3.7, z], w, ink, 1, w, 9);
+      pole([x, y + 1, z], [x, y + 2.3, z], w + 0.14, jade, 4, w + 0.14, 9);
+    }
+    pole([x, 70, z], [x, 86, z], 1.37, rose, 4, 0.151);
+    lights.push([x, 86, z, 1.49, 0.23, 0.068, 3.2, 3.2, 1]);
+  }
+  function stationArch(x, z, width, id, tint) {
+    const stone = [0.514, 0.496, 0.457];
+    for (const side of [-1, 1]) {
+      const end = x + side * width;
+      box(end, 4.17, z, 0.559, 8.34, 0.586, stone);
+      box(end, 4.11, z - 0.315, 0.148, 8.22, 0.07, tint, 4);
+      pole([end, 5.79, z], [end - side * 2.118, 7.93, z], 0.171, stone);
+    }
+    box(x, 8.03, z, 2 * width, 0.558, 0.92, metal);
+    box(x, 8.371, z, 2 * width + 0.283, 0.147, 1.193, tint, 4);
+    sign(x, 7.782, z - 0.58, PI, 9.193, 1.733, id, tint);
   }
   function beginTile() {
     lights = [];
@@ -379,6 +543,22 @@ function createDistrictBuilder(geometry) {
     let beach = D === 3 && offset(i) % 3 === 0;
     if (highway) bridge(X, Z);
     if (beach) shore(X, Z, -1);
+    if (!highway && D !== 1 && D !== 5 && (!dimRoad(i, j, 0) || !dimRoad(i, j, 1)))
+      signals(i, j);
+    const column = localZ(X) / 128;
+    const row = localZ(Z) / 128;
+    const landmark = (x, z) => column === x && row === z;
+    if ((D === 1 || D === 2 || D === 7) && !highway && !dimRoad(i, j, 1)) {
+      for (const t of [-31, 31]) garland(X + warp(Z) + t, Z, 13 + avenue(j), D);
+    }
+    if (D === 2 && landmark(0, 6)) {
+      for (const side of [-1, 1]) ferryCrane(X + 34 * side, Z + 28);
+      stationArch(X + warp(Z + 31), Z + 31, 11.61, 19, jade);
+    }
+    if (D === 3 && landmark(0, 0)) bigWheel(X + 53, Z - 36);
+    if (D === 4 && landmark(-3, 5)) stationArch(X + warp(Z + 35), Z + 35, 10.77, 54, amber);
+    if (D === 6 && (landmark(0, 0) || landmark(4, -2))) broadcastTower(X + 48, Z + 39);
+    if (D === 7 && landmark(-4, 1)) stationArch(X + warp(Z + 39), Z + 39, 16.89, 14, jade);
     if (D === 6 && offset(i) % 3 === 1) wires(X, Z);
     for (let s of [-1, 1]) {
       for (let dir of [0, 1]) {
@@ -439,7 +619,9 @@ function createDistrictBuilder(geometry) {
           if (D === 3) {
             if (!(beach && ((!dir && s === -1) || (dir && tr === -1)))) {
               let v = pos(tr * 37, !dir && bend(Z + tr * 37) ? 25.5 : 13.44);
-              resort(v[0], v[2], s, dir, r, center && !dir && s > 0 && tr > 0 ? 1 : floor(r() * 8));
+              const resortId = center && !dir && s > 0 && tr > 0 ? 1 : floor(r() * 8);
+              const royal = !dir && tr > 0 && landmark(5, -2);
+              resort(v[0], v[2], s, dir, r, royal ? 1 : resortId);
             }
             continue;
           }
@@ -489,6 +671,7 @@ function createDistrictBuilder(geometry) {
               continue;
             }
             let stop = center && !dir && s > 0 && tr > 0 && q === 1;
+            if (D === 0 && landmark(3, 0) && dir && s < 0 && tr > 0 && q === 2) stop = true;
             if (D === 1 && center && !dir && s > 0 && tr > 0 && q < 2) continue;
             if (dark && !stop && ((q === 1 && r() < 0.45) || D === 5 || (D === 4 && q !== 0))) {
               for (let m of [-4, 0, 4]) tree(a + (dir ? m : 0), c + (dir ? 0 : m), 6 + r() * 11);
@@ -591,12 +774,29 @@ function createDistrictBuilder(geometry) {
     }
   }
   function shore(X, Z, side) {
-    let pt = (u, v, y) => [X + warp(Z + v) + side * (u + avenue(Math.round(X / 128))), y, Z + v];
+    const extra = avenue(Math.round(X / 128));
+    const crossing = avenue(Math.round(Z / 128));
+    const pt = (u, v, y) => [X + warp(Z + v) + side * (u + extra), y, Z + v];
+    // The promenade joins both sidewalks. Keep the lamp posts on dry land.
+    const waterEdge = 4 * Math.ceil((13 + crossing) / 4);
+    for (const sign of [-1, 1]) {
+      const z = sign * waterEdge;
+      const rail = pt(37.5, z, 0.7);
+      fixtures.push({ x: rail[0], z: rail[2], r: 0, hw: 18.5, hl: 0.08, top: 1.1 });
+      for (let i = 0; i <= 10; i++) {
+        const x = 19 + i * 3.7;
+        pole(pt(x, z, 0.18), pt(x, z, 1.1), 0.068, metal);
+        lights.push([...pt(x, z, 1.05), 0.49, 0.175, 0.052, 0.93, 0.93, 1]);
+      }
+      pole(pt(19, z, 1.04), pt(56, z, 1.04), 0.053, cream, 4);
+      pole(pt(19, z, 0.51), pt(56, z, 0.51), 0.034, metal);
+    }
     for (let t = -64; t < 64; t += 4) {
-      if (abs(t + 2) < 10 + avenue(Math.round(Z / 128))) continue;
+      if (abs(t + 2) < 10 + crossing) continue;
+      const dry = abs(t + 2) < waterEdge;
       for (let [a, b, h, k, c] of [
         [10, 19, 0.2, 1, [0.7, 0.49, 0.31]],
-        [19, 56, 0.18, 24, [0.04, 0.16, 0.2]],
+        dry ? [19, 56, 0.18, 11, [0.39, 0.35, 0.31]] : [19, 56, 0.18, 24, [0.04, 0.16, 0.2]],
       ])
         quad(pt(a, t, h), pt(a, t + 4, h), pt(b, t + 4, h), pt(b, t, h), c, k, [0, 1, 0]);
       let m = pt(9.84, t, 0),
@@ -728,11 +928,9 @@ function createDistrictBuilder(geometry) {
             [-1, -1],
             [1, -1],
             [1, 1],
-            [-1, -1],
-            [1, 1],
             [-1, 1],
           ])
-            buf.push(...center, 0, 1, 0, 1.44 + 0.22 * sin(q), 1.22 + 0.25 * cos(q), q, u, v, 26);
+            vertex(...center, 0, 1, 0, 1.44 + 0.22 * sin(q), 1.22 + 0.25 * cos(q), q, u, v, 26);
         }
       }
     }

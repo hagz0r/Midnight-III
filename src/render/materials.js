@@ -11,6 +11,16 @@ const Materials = (() => {
   const gold = [1.04, 0.564, 0.041],
     nickel = [0.49, 0.5, 0.465],
     ink = [0.018, 0.023, 0.026];
+  // Enamel and contrasting pinstripe. The player's dashboard, door and
+  // exterior share the same uniforms, including during garage previews.
+  const liveries = [
+    [gold, ink],
+    [[0.071, 0.871, 0.722], [0.047, 0.081, 0.16]],
+    [[0.988, 0.12, 0.071], [0.92, 0.84, 0.67]],
+    [[0.965, 0.927, 0.854], [0.58, 0.055, 0.036]],
+    [[0.54, 0.291, 1.074], [0.066, 0.043, 0.123]],
+    [[0.045, 0.103, 0.194], gold],
+  ];
   const lightRed = [1.5, 0.099, 0.036],
     jade = [0.098, 1.12, 0.811],
     lemon = [1.23, 0.793, 0.236],
@@ -26,6 +36,7 @@ const Materials = (() => {
     amber,
     red,
     gold,
+    liveries,
     nickel,
     ink,
     lightRed,

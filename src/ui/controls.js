@@ -1,7 +1,7 @@
 'use strict';
 
 function bindControls(
-  { session, trafficState, taxi, camera, trip, weather, art },
+  { session, trafficState, taxi, camera, trip, weather, art, career, sunrise },
   cv,
   lifecycle,
   audio,
@@ -10,6 +10,7 @@ function bindControls(
   photoMode,
   chart,
   climate,
+  stunts,
 ) {
   const { recover, togglePause, run } = lifecycle;
   const { span, warp, roadAngle } = Roads;
@@ -20,6 +21,26 @@ function bindControls(
   const { photoKey, takeMode, album, orbitStart, orbit } = photoMode;
   const { clamp } = GameMath;
   let tap = -2;
+  for (const id of ['handling', 'grain', 'mirrorCheck', 'rumble']) {
+    const input = $(id);
+    const checked = input.type === 'checkbox';
+    try {
+      const saved = localStorage.getItem('midnight.' + id);
+      if (saved !== null) {
+        if (checked) input.checked = saved === 'true';
+        else input.value = saved;
+      }
+    } catch {}
+    input.addEventListener('change', () => {
+      session.arcade = $('handling').value !== 'classic';
+      camera.mirrorOn = $('mirrorCheck').checked;
+      try {
+        localStorage.setItem('midnight.' + id, checked ? input.checked : input.value);
+      } catch {}
+    });
+  }
+  session.arcade = $('handling').value !== 'classic';
+  camera.mirrorOn = $('mirrorCheck').checked;
   $('hails').onchange = (event) => {
     session.hails = event.target.checked;
   };
@@ -56,17 +77,20 @@ function bindControls(
     taxi.x = warp(taxi.z) + 2.83;
     taxi.yaw = taxi.heading = camera.camYaw = roadAngle(taxi.z, 0);
     climate();
-    session.hint('Мост Коулун    /    На развилке выбери левую или правую ветку', 6);
+    session.hint(localize(
+      'Мост Коулун    /    На развилке выбери левую или правую ветку',
+      'Kowloon Bridge    /    Take either side at the fork',
+    ), 6);
   };
   $('bridgeRace').onclick = () => {
     if (!session.trafficOn) {
       togglePause();
-      session.hint('Для заезда включи машины в настройках', 4);
+      session.hint(localize('Для заезда включи машины в настройках', 'Enable traffic in settings to race'), 4);
       return;
     }
     if (trip.riding || trip.boarding || trip.leaving) {
       togglePause();
-      session.hint('Сначала высади пассажира');
+      session.hint(localize('Сначала высади пассажира', 'Drop off your passenger first'));
       return;
     }
     $('flyover').onclick();
@@ -80,7 +104,9 @@ function bindControls(
     taxi.yaw = taxi.heading = camera.camYaw = PI * 0.5;
     climate();
     session.hint(
-      session.trafficOn ? 'Обходная    /    Левая полоса для обгона' : 'Обходная    /    Свободная дорога',
+      session.trafficOn
+        ? localize('Обходная    /    Левая полоса для обгона', 'Expressway    /    Pass on the left')
+        : localize('Обходная    /    Свободная дорога', 'Expressway    /    Open road'),
       4,
     );
   };
@@ -98,6 +124,8 @@ function bindControls(
   };
   $('volume').onclick = mute;
   function restart() {
+    if (sunrise.active)
+      return session.hint(localize('Повторить попытку можно в меню · Esc', 'Esc · Restart from the menu'));
     recover(weather.region, !!session.practice);
   }
   $('reset').onclick = restart;
@@ -107,9 +135,31 @@ function bindControls(
   };
   $('pick').onclick = () => {
     togglePause();
+    run();
     duty();
   };
   $('start').onclick = run;
+  $('home').onclick = lifecycle.home;
+  if (location.protocol === 'midnight:') {
+    $('quitGame').hidden = false;
+    $('quitGame').onclick = () => window.close();
+  }
+  $('openGarage').onclick = () => togglePause('garage');
+  $('openSunrise').onclick = () => togglePause('againstTime');
+  $('openOptions').onclick = () => togglePause('options');
+  $('free').onclick = () => {
+    trip.onDuty = false;
+    run();
+  };
+  $('choiceA').onclick = () => fares.choose(0);
+  $('choiceB').onclick = () => fares.choose(1);
+  $('jumpCar').onclick = stunts.jumpRequest;
+  $('rewind').onclick = stunts.rewind;
+  $('replay').onclick = () => {
+    career.replay();
+    trip.onDuty = true;
+    recover(0);
+  };
   $('full').onclick = () => {
     if (document.fullscreenElement) document.exitFullscreen();
     else document.documentElement.requestFullscreen?.()?.catch(() => {});
@@ -127,11 +177,49 @@ function bindControls(
   addEventListener('keydown', (e) => {
     if (art.preview) return;
     if (e.metaKey || e.altKey || e.ctrlKey) return;
+    if ($('sunriseFinish').open) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        $('leaveRun').click();
+      }
+      return;
+    }
+    if ($('ending').open) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        $('ending').close();
+      }
+      return;
+    }
     let k = keys[e.code] || e.code;
-    if (driveKeys.has(k)) e.preventDefault();
+    if (session.paused && !$('menu').hidden) {
+      if (e.repeat || e.target.matches?.('input, select, textarea') && k !== 'Escape') return;
+      if (k === 'Escape' || k === 'KeyP') togglePause();
+      else if (!$('travel').hidden && /^Digit[1-8]$/.test(k)) recover(+k.slice(-1) - 1);
+      else if (k === 'Tab' && !e.shiftKey && !$('shift').hidden && e.target === document.body) {
+        e.preventDefault();
+        chart();
+      }
+      return;
+    }
+    if (!session.running && (e.code === 'Enter' || e.code === 'Space') && e.target.closest?.('button')) return;
+    if (driveKeys.has(k) || k === 'Enter') e.preventDefault();
     if (e.repeat) return;
     if (camera.shooting || camera.albumOpen) {
       photoKey(k);
+      return;
+    }
+    if (!$('chart').hidden) {
+      if (k === 'Tab') e.preventDefault();
+      if (k === 'Tab' || k === 'Escape' || k === 'KeyP') chart();
+      return;
+    }
+    if (!session.running && ['ArrowDown', 'ArrowUp'].includes(e.code)) {
+      const buttons = Array.from(document.querySelectorAll('#splash button:not([hidden])'));
+      buttons.push($('language'));
+      const index = buttons.indexOf(document.activeElement);
+      const step = e.code === 'ArrowDown' ? 1 : -1;
+      buttons[index < 0 ? 0 : (index + step + buttons.length) % buttons.length].focus();
       return;
     }
     if (k === 'KeyB') {
@@ -145,15 +233,12 @@ function bindControls(
     if (k === 'KeyV') {
       camera.mirrorOn = !camera.mirrorOn;
       $('mirrorCheck').checked = camera.mirrorOn;
+      $('mirrorCheck').dispatchEvent(new Event('change'));
       return;
     }
-    if (k === 'Tab' && (!session.paused || !$('chart').hidden)) {
+    if (k === 'Tab' && session.running) {
       e.preventDefault();
       chart();
-      return;
-    }
-    if (!$('chart').hidden) {
-      if (k === 'Escape' || k === 'KeyP') chart();
       return;
     }
     if (k === 'Escape' || k === 'KeyP') {
@@ -164,10 +249,10 @@ function bindControls(
       restart();
       return;
     }
-    if (session.paused) {
-      if (/^Digit[1-8]$/.test(k)) recover(+k.slice(-1) - 1);
-      return;
-    }
+    if (session.paused) return;
+    if (session.running && k === 'KeyX') return stunts.jumpRequest();
+    if (session.running && k === 'KeyZ') return stunts.rewind();
+    if (k === 'Digit1' || k === 'Digit2') return fares.choose(k === 'Digit1' ? 0 : 1);
     if (k === 'KeyG') {
       run();
       challenge();
@@ -190,7 +275,7 @@ function bindControls(
     }
     if (k === 'KeyC') switchCamera();
     if (k === 'KeyL') taxi.lightsOn = 1 - taxi.lightsOn;
-    if (k === 'KeyH') {
+    if (k === 'KeyH' && session.running) {
       $('hud').hidden = session.hidden = !session.hidden;
     }
     if (k === 'KeyT') {
@@ -209,6 +294,7 @@ function bindControls(
   });
   addEventListener('blur', () => {
     session.down = {};
+    session.pad = null;
     camera.drag = null;
     if (session.running && !session.paused && !camera.shooting && !camera.albumOpen) togglePause();
   });
@@ -228,7 +314,7 @@ function bindControls(
         };
   }
   cv.onpointerdown = (e) => {
-    if (art.preview) return;
+    if (art.preview || !session.running) return;
     if (camera.shooting) {
       orbitStart(e);
       return;
@@ -250,7 +336,7 @@ function bindControls(
   cv.onpointerup = cv.onpointercancel = cv.onlostpointercapture = () => (camera.drag = null);
   $('sprint').onclick = () => {
     togglePause();
+    run();
     challenge();
   };
-  $('mirrorCheck').onchange = () => (camera.mirrorOn = $('mirrorCheck').checked);
 }

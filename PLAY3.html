@@ -2,22 +2,31 @@
 <html lang="ru">
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover" />
-  <title>MIDNIGHT III · Ночная смена</title>
+  <title>MIDNIGHT III · Частота 02:17</title>
   <link rel="stylesheet" href="styles/game.css" />
   <link rel="stylesheet" href="styles/director.css" />
   <body>
     <canvas id="world"></canvas>
     <canvas id="animation" hidden aria-hidden="true"></canvas>
     <div id="shade"></div>
+    <div id="dawn" hidden></div>
+    <div id="rewindFilm" hidden></div>
     <div id="hud" class="intro">
-      <div id="splash">
-        <div class="kicker">
-          <span class="check"></span>
-          НОЧНАЯ СМЕНА / III
+      <section id="splash">
+        <div class="kicker"><span class="check"></span> Ночная смена</div>
+        <h1 aria-label="Midnight III">MIDNIGHT<span>III</span></h1>
+        <div class="credit">Частота 02:17</div>
+        <div class="startList">
+          <button id="start" disabled>Загрузка…</button>
+          <button id="openSunrise">Побег от рассвета</button>
+          <button id="free">Свободная езда</button>
+          <button id="openGarage">Гараж</button>
+          <button id="openOptions">Настройки</button>
+          <button id="quitGame" hidden>Выйти из игры</button>
         </div>
-        <h1>MIDNIGHT</h1>
-        <div class="credit">NEW HOLLYWOOD &nbsp; / &nbsp; 02:17</div>
-      </div>
+        <div id="saveStatus" role="status"></div>
+      </section>
+      <div id="marquee"></div>
       <header id="place">
         <div id="state">TAXI</div>
         <div>
@@ -25,10 +34,21 @@
           <small id="time">02:17</small>
         </div>
       </header>
-      <div id="caption" hidden></div>
+      <div id="caption" hidden><canvas id="speaking" width="160" height="160" hidden></canvas><span id="line"></span></div>
+      <div id="guidance" hidden>
+        <b id="turn"></b><span id="direction"></span>
+      </div>
+      <div id="dialogue" hidden>
+        <div id="question"></div>
+        <button id="choiceA"></button>
+        <button id="choiceB"></button>
+      </div>
+      <div id="award" hidden role="status"></div>
+      <div id="stopwatch" hidden><b id="countdown"></b><span id="points"></span></div>
       <div id="job">
         <div id="notice"></div>
         <div id="address"></div>
+        <div id="objective"></div>
       </div>
       <button id="next" title="Следующая запись · N" aria-label="Следующая запись">
         <svg viewBox="0 0 24 24">
@@ -38,6 +58,7 @@
       </button>
 
       <nav>
+        <button id="language" lang="en" aria-label="Switch to English">EN</button>
         <button id="cam" title="Сменить камеру · C" aria-label="Сменить камеру">
           <svg viewBox="0 0 24 24">
             <path d="M3 6h4l2-3h6l2 3h4q1 0 1 2v11H2V8q0-2 1-2Z" />
@@ -66,13 +87,17 @@
           </span>
           <span>
             <small>MIDNIGHT FM</small>
-            <strong id="track">Main Title</strong>
+            <strong id="track">Второй сигнал</strong>
           </span>
         </button>
       </div>
       <div id="boxMirror"><canvas id="mirrorFilm" width="960" height="220"></canvas></div>
       <div id="prompt" hidden></div>
       <div id="dash">
+        <div id="tricks">
+          <button id="jumpCar"><kbd>X</kbd><span>Прыжок</span></button>
+          <button id="rewind"><kbd>Z</kbd><span>Отмотка</span></button>
+        </div>
         <div id="flowBar">
           <span id="flowLabel">FLOW</span>
           <div><i id="heat"></i></div>
@@ -82,12 +107,12 @@
           <div id="speed">0</div>
           <div id="unit">КМ/Ч</div>
         </div>
+        <div id="rev"><div></div></div>
         <div id="nit">
           N₂O
           <div id="meter"><div id="charge"></div></div>
         </div>
       </div>
-      <button id="start" disabled>Загрузка…</button>
       <div class="touch" id="lt">
         <button data-key="KeyA">‹</button>
         <button data-key="KeyD">›</button>
@@ -100,251 +125,167 @@
       </div>
     </div>
     <div id="menu" hidden>
-      <div id="panel">
-        <h1>MIDNIGHT</h1>
+      <aside id="tabs">
+        <h1>MIDNIGHT<span>III</span></h1>
         <div id="destination"></div>
-        <p id="result"></p>
-        <button id="practice">Дрифт-площадка</button>
-        <button id="showAtlas">Карта города · Tab</button>
-        <button id="openDirector">Камера и эффекты · Арт-директор</button>
-        <div class="sub">Переехать в район</div>
-        <div id="jump">
-          <button data-region="0">1 · Голливуд</button>
-          <button data-region="1">2 · Брюгге</button>
-          <button data-region="2">3 · Гонконг</button>
-          <button data-region="3">4 · Вегас</button>
-          <button data-region="4">5 · Россия</button>
-          <button data-region="5">6 · Куросава</button>
-          <button data-region="6">7 · Япония</button>
-          <button data-region="7">8 · Ташкент 2005</button>
-        </div>
-        <small>Переезд или возврат завершит текущий заказ.</small>
-        <button id="pick">Завершить приём заказов</button>
-        <div class="controls">
-          Заказы вкл. / выкл.
-          <b>T</b>
-        </div>
-        <div class="controls">
-          Следующий трек
-          <b>N</b>
-        </div>
-        <div class="controls">
-          Сигнал / вызов на гонку
-          <b>R / R R</b>
-        </div>
-        <button id="sprint">Ночной заезд · G</button>
-        <button id="shoot">Фоторежим · B</button>
-        <button id="contact">Фотоплёнка · K</button>
-        <button id="bridgeRace">Заезд по мосту · Две ветки</button>
-        <button id="flyover">Гонконг · Въезд на мост</button>
-        <button id="bypass">На скоростное шоссе</button>
-        <label>
-          Машины на дорогах
-          <input id="trafficOn" type="checkbox" checked />
-        </label>
-        <label>
-          Бесконечное нитро
-          <input id="unlimited" type="checkbox" />
-        </label>
-        <small>
-          Обгоны, повороты и дрифт пополняют нитро. Для заноса начни поворот и зажми пробел.
-          Когда заднюю ось понесёт, отпусти ручник и вытяни машину газом. Выровняйся, чтобы сохранить очки.
-        </small>
-        <label>
-          Зеркало · V
-          <input id="mirrorCheck" type="checkbox" checked />
-        </label>
-        <label>
-          Оклики с улицы
-          <input id="hails" type="checkbox" />
-        </label>
-        <label>
-          Шины, дождь и ветер
-          <input id="roadSound" type="range" min="0" max="100" value="30" />
-        </label>
-        <label>
-          Зерно
-          <input type="range" id="grain" value="59" min="0" max="145" />
-        </label>
-        <label>
-          Голос пассажиров
-          <input type="checkbox" checked id="voices" />
-        </label>
-        <label>
-          Реплики диджея
-          <input type="checkbox" checked id="dj" />
-        </label>
-        <label for="station">MIDNIGHT FM · 97.7</label>
-        <select id="station" aria-label="Запись в эфире"></select>
-        <label id="import">
-          ＋ Добавить музыку
-          <input type="file" id="files" accept="audio/*" multiple />
-        </label>
-        <small id="fileinfo">Локальные треки остаются до закрытия вкладки.</small>
-        <button id="loadPhysics">Загрузить сетку и покрытия</button>
-        <input id="physicsFiles" type="file" accept=".col,.dff,.dat" multiple hidden />
-        <small id="physicsStatus" aria-live="polite">Локально до закрытия вкладки · taxi.dff, COL2/3, surface.dat, surfinfo.dat</small>
-        <button id="resetPhysics" hidden>Вернуть встроенную сетку и покрытия</button>
-        <button id="full">Во весь экран</button>
-
-        <div class="controls">
-          Газ и тормоз / задний ход
-          <b>W S ・ ↑ ↓</b>
-        </div>
-        <div class="controls">
-          Руль
-          <b>A D ・ ← →</b>
-        </div>
-        <div class="controls">
-          Оглядеться
-          <b>Q E ・ мышь</b>
-        </div>
-        <div class="controls">
-          Ручник
-          <b>Пробел</b>
-        </div>
-        <div class="controls">
-          Нитро
-          <b>Shift</b>
-        </div>
-        <div class="controls">
-          Камера / фары
-          <b>C / L</b>
-        </div>
-        <div class="controls">
-          Радио / звук
-          <b>F / M</b>
-        </div>
-        <div class="controls">
-          Скрыть интерфейс
-          <b>H</b>
-        </div>
-        <button id="sampleCount">Записи эффектов · загрузка при старте</button>
-        <details>
-          <summary>Звук · Wikimedia Commons</summary>
-          <p>
-            Первая загрузка требует интернета. Дальше записи хранятся в этом браузере, если доступен кэш.
-            Использованы фрагменты, фильтры и изменение скорости.
-          </p>
-          <p>
-            <a href="https://commons.wikimedia.org/wiki/File:Car_Horn.wav" target="_blank" rel="noreferrer">
-              Car Horn.wav
-            </a>
-            · 15HPanska_Ruttner_Jan · PD / CC0
-          </p>
-          <p>
-            <a href="https://commons.wikimedia.org/wiki/File:M70.ogg" target="_blank" rel="noreferrer">
-              M70.ogg
-            </a>
-            · Johannes Maximilian ·
-            <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">
-              CC BY-SA 4.0
-            </a>
-          </p>
-          <p>
-            <a
-              href="https://commons.wikimedia.org/wiki/File:Starting_a_car_and_driving.ogg"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Starting a car and driving.ogg
-            </a>
-            · Stephan · PD / CC0
-          </p>
-          <p>
-            <a
-              href="https://commons.wikimedia.org/wiki/File:Metal_Clanging_Noises.ogg"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Metal Clanging Noises.ogg
-            </a>
-            · Camshaft64 ·
-            <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">
-              CC BY-SA 4.0
-            </a>
-          </p>
-          <p>
-            <a
-              href="https://commons.wikimedia.org/wiki/File:Garage_door_closing.ogg"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Garage door closing.ogg
-            </a>
-            · ezwa · PD / CC0
-          </p>
-          <p>
-            <a
-              href="https://commons.wikimedia.org/wiki/File:Rubber_squeaking.ogg"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Rubber squeaking.ogg
-            </a>
-            · Stephan · PD / CC0
-          </p>
-          <p>
-            <a href="https://commons.wikimedia.org/wiki/File:Rain.ogg" target="_blank" rel="noreferrer">
-              Rain.ogg
-            </a>
-            · ジダネ · PD / CC0
-          </p>
-          <p>
-            <a
-              href="https://commons.wikimedia.org/wiki/File:Model_500_Telephone_British_ring.ogg"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Model 500 Telephone British ring.ogg
-            </a>
-            · CianMcCann · PD / CC0
-          </p>
-          <p>
-            <a
-              href="https://commons.wikimedia.org/wiki/File:Churchbells.ogg"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Churchbells.ogg
-            </a>
-            · Natalie · PD / CC0
-          </p>
-          <p>
-            <a href="https://commons.wikimedia.org/wiki/File:Applause_i.ogg" target="_blank" rel="noreferrer">
-              Applause i.ogg
-            </a>
-            · thore · PD / CC0
-          </p>
-          <p>
-            <a
-              href="https://commons.wikimedia.org/wiki/File:Heavy_breathing_2.ogg"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Heavy breathing 2.ogg
-            </a>
-            · ezwa · PD / CC0
-          </p>
-          <p>
-            <a href="https://commons.wikimedia.org/wiki/File:Fireworks.ogg" target="_blank" rel="noreferrer">
-              Fireworks.ogg
-            </a>
-            · Stephan · PD / CC0
-          </p>
-        </details>
-        <label>
-          Машина и город
-          <input type="range" id="sfx" value="76" min="0" max="100" />
-        </label>
-        <label>
-          Музыка
-          <input type="range" id="music" value="65" min="0" max="100" />
-        </label>
+        <button data-tab="shift">Смена</button>
+        <button data-tab="againstTime">Побег от рассвета</button>
+        <button data-tab="travel">Город и заезды</button>
+        <button data-tab="garage">Гараж</button>
+        <button data-tab="journal">Журнал</button>
+        <button data-tab="options">Настройки</button>
+        <button data-tab="help">Управление</button>
         <button id="back">Продолжить</button>
-        <button id="reset">В начало района · U</button>
+      </aside>
+      <div id="panel">
+        <section id="shift">
+          <h2>Частота 02:17</h2>
+          <div id="progress"></div>
+          <div id="currentTape">
+            <canvas width="192" height="192" id="guestFace"></canvas>
+            <div><small id="chapter"></small><b id="chapterTitle"></b><div id="orderInfo"></div></div>
+          </div>
+          <div id="result"></div>
+          <div class="sub">План дня · $60</div>
+          <p id="daily"></p>
+          <button id="showAtlas">Карта города · Tab</button>
+          <button id="pick">Закончить приём заказов</button>
+          <button id="shoot">Фоторежим · B</button>
+          <button id="contact">Фотоплёнка · K</button>
+          <button id="reset">В начало района · U</button>
+          <button id="home" hidden>Вернуться к заставке</button>
+          <small id="homeNote" hidden>Текущий заказ прервётся. Все завершённые поездки учтены.</small>
+          <small id="saveWarning"></small>
+        </section>
+        <section id="againstTime" hidden>
+          <h2>Побег от рассвета</h2>
+          <div class="sub">Спринт · 02:17</div>
+          <p>Пока над Голливудом не взошло солнце, развози пассажиров с последней кассетой «Маяка». Каждый заказ продлевает ночь.</p>
+          <div class="controls">Доставка <b>1 000 очков · +5–9 с</b></div>
+          <div class="controls">Просьба пассажира <b>+150 очков</b></div>
+          <div class="controls">Рейс без аварий <b>Серия до ×5 · +2 с</b></div>
+          <div class="controls">Прыжок от 20 м <b>+100 очков · +2 с</b></div>
+          <div class="controls">Дрифт от 120 очков <b>+100 очков · +2 с</b></div>
+          <div class="controls">Фантом · сквозь машину <b>+50 очков</b></div>
+          <p>За прыжок и дрифт можно получить по одному бонусу за рейс. Перед каждым трюком приблизься к цели на 75 метров. «Фантом» даёт очки за каждую машину.</p>
+          <div id="personalBest" class="sub"></div>
+          <button id="beginRun">Выехать в Голливуд</button>
+          <button id="abandonRun" hidden>Вернуться к смене</button>
+          <small id="runRules">В этом режиме включён трафик и ограничен запас нитро. Лучший результат сохраняется отдельно.</small>
+        </section>
+        <section id="travel" hidden>
+          <h2>Город и заезды</h2>
+          <button id="practice">Дрифт-площадка</button>
+          <button id="sprint">Ночной заезд · G</button>
+          <button id="bridgeRace">Заезд по мосту · Две ветки</button>
+          <button id="flyover">Гонконг · Въезд на мост</button>
+          <button id="bypass">На скоростное шоссе</button>
+          <div class="sub">Переехать в район</div>
+          <div id="jump">
+            <button data-region="0">1 · Голливуд</button>
+            <button data-region="1">2 · Брюгге</button>
+            <button data-region="2">3 · Гонконг</button>
+            <button data-region="3">4 · Вегас</button>
+            <button data-region="4">5 · Россия</button>
+            <button data-region="5">6 · Куросава</button>
+            <button data-region="6">7 · Япония</button>
+            <button data-region="7">8 · Ташкент 2005</button>
+          </div>
+          <small>Переезд и возврат в начало района отменяют текущий заказ. Глава останется доступна.</small>
+        </section>
+        <section id="garage" hidden>
+          <h2>Гараж</h2>
+          <div class="sub">На счету &nbsp; <b id="balance"></b></div>
+          <div id="swatches"></div>
+          <h3 id="paintTitle"></h3>
+          <button id="buyPaint"></button>
+          <small id="paintInfo"></small>
+          <label for="equipment">Комплектация</label>
+          <select id="equipment"></select>
+          <p id="equipmentInfo"></p>
+          <button id="buyKit"></button>
+          <small id="kitStatus"></small>
+        </section>
+        <section id="journal" hidden>
+          <h2>Журнал</h2>
+          <p id="record"></p>
+          <div id="badges"></div>
+          <div class="sub" id="finales"></div>
+          <button id="readEnding" hidden>Послушать финал</button>
+          <button id="replay" hidden>Переиграть историю</button>
+          <small id="replayInfo" hidden>Начни с первого вызова в Голливуде. Деньги, гараж, достижения и открытые финалы сохранятся.</small>
+        </section>
+        <section id="options" hidden>
+          <h2>Настройки</h2>
+          <button id="full">Во весь экран</button>
+          <button id="openDirector">Камера, графика и доступность</button>
+          <label>Управление машиной
+            <select id="handling">
+              <option value="arcade">Аркадное</option>
+              <option value="classic">Классическое</option>
+            </select>
+          </label>
+          <label>Машины на дорогах <input id="trafficOn" type="checkbox" checked /></label>
+          <label>Вибрация геймпада <input id="rumble" type="checkbox" checked /></label>
+          <label>Бесконечное нитро <input id="unlimited" type="checkbox" /></label>
+          <label>Зеркало · V <input id="mirrorCheck" type="checkbox" checked /></label>
+          <label>Зерно <input type="range" id="grain" value="44" min="0" max="145" /></label>
+          <div class="sub">Звук</div>
+          <label>Машина и город <input type="range" id="sfx" value="76" min="0" max="100" /></label>
+          <label>Шины, дождь и ветер <input id="roadSound" type="range" min="0" max="100" value="30" /></label>
+          <label>Музыка <input type="range" id="music" value="65" min="0" max="100" /></label>
+          <label>Голос пассажиров <input type="checkbox" checked id="voices" /></label>
+          <label>Оклики с улицы <input id="hails" type="checkbox" /></label>
+          <label>Реплики диджея <input type="checkbox" checked id="dj" /></label>
+          <label for="station">MIDNIGHT FM · 97.7</label>
+          <select id="station" aria-label="Запись в эфире"></select>
+          <label id="import">＋ Добавить музыку <input type="file" id="files" accept="audio/*" multiple /></label>
+          <small id="fileinfo">Локальные треки доступны до закрытия игры.</small>
+          <div class="sub">Физика</div>
+          <button id="loadPhysics">Загрузить сетку и покрытия</button>
+          <input id="physicsFiles" type="file" accept=".col,.dff,.dat" multiple hidden />
+          <small id="physicsStatus" aria-live="polite">Локально до закрытия игры · taxi.dff, COL2/3, surface.dat, surfinfo.dat</small>
+          <button id="resetPhysics" hidden>Вернуть встроенную сетку и покрытия</button>
+        </section>
+        <section id="help" hidden>
+          <h2>Управление</h2>
+          <p>Остановись у жёлтой метки, чтобы взять пассажира. Высадка у мятной метки. Выполни просьбу, чтобы получить чаевые.</p>
+          <div class="controls">Газ и тормоз / задний ход <b>W S · RT LT</b></div>
+          <div class="controls">Руль <b>A D · левый стик</b></div>
+          <div class="controls">Ручник <b>Пробел · A</b></div>
+          <div class="controls">Нитро <b>Shift · B</b></div>
+          <div class="controls">Гидропрыжок от 22 км/ч <b>X · X</b></div>
+          <div class="controls">Перемотка до 5 секунд <b>Z · Y</b></div>
+          <div class="controls">Ответы пассажиру <b>1 2 · LB RB</b></div>
+          <div class="controls">Карта <b>Tab · View</b></div>
+          <div class="controls">Меню <b>Esc · Start</b></div>
+          <div class="controls">Заказы / заезд <b>T G · ← ↓ на крестовине</b></div>
+          <div class="controls">Сигнал / вызов на гонку <b>R / R R · ↑</b></div>
+          <div class="controls">Камера / фары <b>C L</b></div>
+          <div class="controls">Оглядеться <b>Q E · мышь</b></div>
+          <div class="controls">Радио / трек / весь звук <b>F N M</b></div>
+          <div class="controls">Скрыть интерфейс <b>H</b></div>
+          <p>Для дрифта разгонись до 65 км/ч, поверни и ненадолго зажми ручник. Выровняй такси на газу. Перекладки умножают очки.</p>
+          <p>За обгоны, заносы и мягкие посадки получаешь нитро. Перепрыгни машину и приземлись на колёса, чтобы заработать $10.</p>
+          <p>Заполни FLOW чистой ездой и трюками. На 12 секунд откроется «Фантом». Держи нитро, чтобы пройти сквозь машины. За каждую получишь от $3 до $9. В гонке «Фантом» отключён.</p>
+          <p>Перемотка возвращает такси на свободное место перед ударом. Часы заказа продолжают идти. В гонке кассета отключена.</p>
+        </section>
       </div>
     </div>
+    <dialog id="ending" aria-labelledby="endingTitle">
+      <div class="kicker"><span class="check"></span> Маяк · 02:17</div>
+      <h2 id="endingTitle"></h2>
+      <p id="endingText"></p>
+      <small id="endingScore"></small>
+      <button id="afterEnding">Вернуться в город</button>
+    </dialog>
+    <dialog id="sunriseFinish" aria-labelledby="scoreTitle">
+      <div class="kicker"><span class="check"></span> Побег от рассвета</div>
+      <h2 id="scoreTitle"></h2>
+      <p id="runResult"></p>
+      <button id="retryRun">Ещё попытка</button>
+      <button id="leaveRun">Вернуться к смене</button>
+    </dialog>
     <dialog id="director" aria-labelledby="directorTitle">
       <div class="directorBar">
         <h2 id="directorTitle">Арт-директор</h2>
@@ -462,10 +403,10 @@
     </div>
 
     <audio id="song" preload="auto"></audio>
-    <img hidden id="cast" src="assets/portraits/cast.png" alt="" />
-    <img hidden id="castJP" src="assets/portraits/castJP.png" alt="" />
 
     <script src="assets/textures/signs.js"></script>
+    <script src="src/core/locale.js"></script>
+    <script src="src/ui/english.js"></script>
     <script src="src/core/math.js"></script>
     <script src="src/world/profiles.js"></script>
     <script src="src/physics/body.js"></script>
@@ -477,6 +418,7 @@
     <script src="src/physics/hull.js"></script>
     <script src="src/physics/col-reader.js"></script>
     <script src="src/physics/vehicle.js"></script>
+    <script src="src/physics/street.js"></script>
     <script src="src/physics/drift.js"></script>
     <script src="src/core/state.js"></script>
     <script src="src/physics/collision.js"></script>
@@ -498,22 +440,30 @@
     <script src="src/render/particles.js"></script>
     <script src="src/render/anime.js"></script>
     <script src="src/render/renderer.js"></script>
+    <script src="src/ui/passengers.js"></script>
     <script src="src/ui/mirror.js"></script>
     <script src="src/ui/hud.js"></script>
     <script src="src/ui/atlas.js"></script>
     <script src="src/ui/photo.js"></script>
+    <script src="src/game/dispatch.js"></script>
+    <script src="src/game/career.js"></script>
+    <script src="src/game/sunrise.js"></script>
     <script src="src/game/taxi.js"></script>
     <script src="src/game/races.js"></script>
     <script src="src/game/traffic-driver.js"></script>
     <script src="src/game/traffic.js"></script>
     <script src="src/game/rewards.js"></script>
     <script src="src/audio/samples.js"></script>
+    <script src="src/audio/score.js"></script>
     <script src="src/audio/ambience.js"></script>
     <script src="src/audio/audio.js"></script>
     <script src="src/game/session.js"></script>
+    <script src="src/ui/menu.js"></script>
+    <script src="src/ui/gamepad.js"></script>
     <script src="src/ui/controls.js"></script>
     <script src="src/ui/physics-files.js"></script>
     <script src="src/ui/director.js"></script>
+    <script src="src/game/stunts.js"></script>
     <script src="src/game/driving.js"></script>
     <script src="src/main.js"></script>
   </body>

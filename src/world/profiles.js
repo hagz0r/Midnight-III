@@ -4,26 +4,26 @@
 // and exchange them without changing game state or the road's physical grip.
 const ArtProfiles = (() => {
   const labels = {
-    cameraShake: 'Вибрация камеры',
-    cameraInertia: 'Инерция',
-    dynamicFov: 'Динамический FOV',
-    collisionRoll: 'Крен от удара',
-    impactBlink: 'Глубина моргания',
-    tunnelVision: 'Туннельное зрение',
-    windStreaks: 'Линии потока',
-    rainDensity: 'Плотность дождя',
-    lensDroplets: 'Следы на объективе',
-    snowDensity: 'Плотность снега',
-    fogDensity: 'Туман',
-    windIntensity: 'Сила ветра',
-    heatHaze: 'Марево',
-    astigmatism: 'Лучевые ореолы',
-    bloom: 'Свечение',
-    halation: 'Красное гало',
-    filmGrain: 'Зерно плёнки',
-    animeParticles: 'Рисованные эффекты',
-    colorGrading: 'Цветокоррекция',
-    ambientSound: 'Окружение',
+    cameraShake: localize('Вибрация камеры', 'Camera shake'),
+    cameraInertia: localize('Инерция', 'Camera inertia'),
+    dynamicFov: localize('Динамический FOV', 'Dynamic FOV'),
+    collisionRoll: localize('Крен от удара', 'Impact roll'),
+    impactBlink: localize('Глубина моргания', 'Blink intensity'),
+    tunnelVision: localize('Туннельное зрение', 'Tunnel vision'),
+    windStreaks: localize('Линии потока', 'Speed lines'),
+    rainDensity: localize('Плотность дождя', 'Rain density'),
+    lensDroplets: localize('Следы на объективе', 'Lens droplets'),
+    snowDensity: localize('Плотность снега', 'Snow density'),
+    fogDensity: localize('Туман', 'Fog density'),
+    windIntensity: localize('Сила ветра', 'Wind strength'),
+    heatHaze: localize('Марево', 'Heat haze'),
+    astigmatism: localize('Лучевые ореолы', 'Light streaks'),
+    bloom: localize('Свечение', 'Bloom'),
+    halation: localize('Красное гало', 'Red halation'),
+    filmGrain: localize('Зерно плёнки', 'Film grain'),
+    animeParticles: localize('Рисованные эффекты', 'Anime effects'),
+    colorGrading: localize('Цветокоррекция', 'Colour grading'),
+    ambientSound: localize('Окружение', 'Ambient sound'),
   };
   const shared = {
     cameraShake: 1,
@@ -100,7 +100,8 @@ const ArtProfiles = (() => {
   function decode(text) {
     const parsed = JSON.parse(text);
     const result = create();
-    if (parsed?.version !== 2 || !parsed.profiles || !parsed.options) throw Error('Нужен файл профилей V2');
+    if (parsed?.version !== 2 || !parsed.profiles || !parsed.options)
+      throw Error(localize('Нужен файл профилей V2', 'Select a V2 profile file'));
     for (const [i, id] of ids.entries()) {
       for (const key of Object.keys(labels)) {
         const value = parsed.profiles[id]?.[key];
@@ -115,7 +116,7 @@ const ArtProfiles = (() => {
         key === 'quality'
           ? typeof value === 'string' && Object.hasOwn(quality, value)
           : typeof value === 'boolean';
-      if (!valid) throw Error('Ошибка настройки ' + key);
+      if (!valid) throw Error(localize('Ошибка настройки ', 'Invalid setting · ') + key);
       result.options[key] = value;
     }
     return result;

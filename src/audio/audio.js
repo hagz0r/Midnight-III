@@ -2,239 +2,285 @@
 
 function createAudio(state) {
   const { trip, session, taxi, bonus, trafficState, weather, camera, art } = state;
-  const { min, max, abs, exp, floor } = Math;
-  const { clamp, lerp, smooth, mod, rnd } = GameMath;
-  const { names } = Districts;
-
-  let ac,
-    mix,
-    fxBus,
-    ambience,
-    ambientBus,
-    muted = false,
-    playing = true,
-    motorLoad = 0,
-    speechUntil = 0;
-  const { bank, loadFX } = createSampleBank(() => ac);
+  const { min, max, abs, exp } = Math;
+  const { clamp, lerp, smooth, mod } = GameMath;
+  const deck = $('song');
+  const selection = $('station');
+  const library = [...MidnightScore.tracks];
+  let songIndex = state.career?.region ?? weather.region;
+  let lastArea = songIndex;
+  let playing = true;
+  let muted = false;
+  let speechUntil = 0;
+  let ac, mix, fxBus, driveFilter, ambientBus, musicBus, bank, ambience, radio, score;
   const loops = {};
 
-  function words(s, seconds = 4, voice = true) {
-    if (!s) return;
-    trip.subtitle = s;
-    trip.subtitleTime = session.time + seconds;
-    if (
-      !voice ||
-      !window.speechSynthesis ||
-      muted ||
-      !$('voices').checked ||
-      !session.running ||
-      session.paused
-    )
-      return;
+  const settingKey = 'midnight.audio.v1';
+  const levels = ['sfx', 'music', 'roadSound'];
+  const switches = ['voices', 'dj', 'hails'];
+  const voiceLanguage = english ? /^en([-_]|$)/i : /^ru([-_]|$)/i;
+  try {
+    const saved = JSON.parse(localStorage.getItem(settingKey)) || {};
+    muted = saved.muted === true;
+    playing = saved.playing !== false;
+    for (const id of levels) {
+      if (Number.isFinite(saved[id])) $(id).value = clamp(saved[id], 0, 100);
+    }
+    for (const id of switches) {
+      if (typeof saved[id] === 'boolean') $(id).checked = saved[id];
+    }
+  } catch {
+    // The local file can also run with browser storage disabled.
+  }
+  function saveSettings() {
+    const settings = { muted, playing };
+    for (const id of levels) settings[id] = +$(id).value;
+    for (const id of switches) settings[id] = $(id).checked;
     try {
-      speechSynthesis.cancel();
-      let a = new SpeechSynthesisUtterance(s.replace('CHAM!', 'Чам'));
-      a.lang = 'ru-RU';
-      a.pitch = [0.97, 1.01, 0.94, 1.04][trip.rides % 4];
-      a.rate = [0.97, 1.03, 0.95, 1][trip.rides % 4];
-      if (trip.riding && trip.guest >= 0) {
-        a.pitch = [
-          1.04, 0.89, 0.77, 0.95, 1.14, 0.85, 1.08, 1.24, 1.09, 1.02, 1.05, 0.86, 0.74, 0.98, 1, 0.81, 0.69,
-          1.07, 0.87, 0.98,
-        ][trip.guest];
-        a.rate = [
-          0.89, 0.88, 0.81, 0.99, 1.02, 0.87, 1.04, 0.94, 0.93, 0.84, 1.15, 0.84, 0.92, 0.87, 1.01, 0.88,
-          0.91, 0.85, 0.88, 0.94,
-        ][trip.guest];
-      }
-      a.volume = 0.52 * ($('sfx').value / 100);
-      let vs = speechSynthesis.getVoices().filter((t) => t.lang?.startsWith('ru') && t.localService);
-      if (vs.length) a.voice = vs[trip.rides % vs.length];
-      speechSynthesis.speak(a);
-      speechUntil = session.time + min(seconds, s.length * 0.064 + 0.74);
+      localStorage.setItem(settingKey, JSON.stringify(settings));
     } catch {}
   }
-  function cabinMute() {
-    let t = session.time - trip.seatAt;
-    return trip.riding &&
-      ((trip.guest === 17 && t > 2 && t < 3.34) || (trip.guest === 12 && t > 1.4 && t < 4.1))
-      ? 0.026
-      : 1;
+  for (const id of [...levels, ...switches]) $(id).addEventListener('change', saveSettings);
+
+  function silenceVoice() {
+    speechUntil = 0;
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {}
   }
-  function cabinVolume() {
-    return (
-      cabinMute() *
-      (trip.riding && [1, 5, 14, 19].includes(trip.guest) && session.time - trip.seatAt < 11 ? 0.07 : 1)
-    );
+  function narrate(text, speaker = 0) {
+    if (!text || muted || !$('voices').checked || +$('sfx').value === 0) return false;
+    try {
+      const voices = window.speechSynthesis?.getVoices().filter((v) => v.localService && voiceLanguage.test(v.lang));
+      if (!voices?.length) return false;
+      silenceVoice();
+      const line = new SpeechSynthesisUtterance(text);
+      line.voice = voices[speaker % voices.length];
+      line.lang = line.voice.lang;
+      line.pitch = [1.01, 0.9, 0.81, 1.07, 0.95, 1.13, 0.87, 0.99][speaker % 8];
+      line.rate = [0.96, 1.02, 0.92, 0.99][speaker % 4];
+      line.volume = 0.64 * ($('sfx').value / 100);
+      window.speechSynthesis.speak(line);
+      return true;
+    } catch {
+      return false;
+    }
   }
-  function gain(v, out) {
-    let g = ac.createGain();
-    g.gain.value = v;
-    g.connect(out);
-    return g;
+  function words(text, seconds = 4, voice = true) {
+    if (!text) return;
+    trip.subtitle = text;
+    trip.subtitleTime = session.time + seconds;
+    if (!voice || !session.running || session.paused) return;
+    const speaker = trip.riding && trip.guest >= 0 ? trip.guest : trip.rides;
+    if (narrate(text, speaker)) speechUntil = session.time + min(seconds, text.length * 0.071 + 0.8);
+  }
+  function gain(value, destination) {
+    const node = ac.createGain();
+    node.gain.value = value;
+    node.connect(destination);
+    return node;
   }
   function startAudio() {
     if (ac) {
       ac.resume();
+      audioLevels();
+      playSong();
       return;
     }
-    if (window.AudioContext || window.webkitAudioContext) {
-      ac = new (window.AudioContext || window.webkitAudioContext)();
-      let limit = ac.createDynamicsCompressor();
-      limit.threshold.value = -14;
+    const Context = window.AudioContext || window.webkitAudioContext;
+    if (Context) {
+      try {
+        ac = new Context();
+      } catch {
+        session.hint(localize('Устройство звука недоступно', 'Audio device unavailable'));
+      }
+    }
+    if (ac) {
+      const limit = ac.createDynamicsCompressor();
+      limit.threshold.value = -15;
       limit.knee.value = 12;
-      limit.ratio.value = 4;
+      limit.ratio.value = 6;
+      limit.attack.value = 0.001;
+      limit.release.value = 0.21;
       limit.connect(ac.destination);
-      mix = gain(muted ? 0 : 0.82, limit);
-      fxBus = gain(0.76, mix);
+      mix = gain(muted ? 0 : 0.88, limit);
+      fxBus = gain($('sfx').value / 100, mix);
+      driveFilter = ac.createBiquadFilter();
+      driveFilter.frequency.value = ac.sampleRate / 2;
+      driveFilter.Q.value = -2;
+      driveFilter.connect(fxBus);
       ambientBus = gain(0, mix);
+      musicBus = gain(0, mix);
+      bank = createSampleBank(ac);
       ambience = createAmbience(ac, state, ambientBus, gain, bed, playFX);
+      radio = MidnightScore.create(ac, musicBus, bank);
       ac.resume();
-      if (ac.decodeAudioData) loadFX();
     }
     audioLevels();
-    openRadio();
+    playSong();
   }
   function playFX(k, level = 1, rate = 1, delay = 0, seconds = 0.47, pan = 0, hz = 14000, output = fxBus) {
     if (!ac || muted || (session.paused && output !== ambientBus) || !bank[k]) return;
-    let { data, offset, amp } = bank[k],
-      src = ac.createBufferSource(),
-      out = gain(0.00001, output),
-      at = ac.currentTime + delay;
-    src.buffer = data;
-    src.playbackRate.value = rate;
-    let cut = ac.createBiquadFilter();
-    cut.type = 'lowpass';
+    const source = ac.createBufferSource();
+    const out = gain(0, output);
+    const at = ac.currentTime + delay;
+    source.buffer = bank[k];
+    source.playbackRate.value = rate;
+    const cut = ac.createBiquadFilter();
     cut.frequency.value = hz;
     cut.Q.value = 0.59;
-    src.connect(cut);
-    let pos = pan && ac.createStereoPanner ? ac.createStereoPanner() : null;
-    if (pos) {
-      pos.pan.value = clamp(pan, -1, 1);
-      cut.connect(pos);
-      pos.connect(out);
+    source.connect(cut);
+    if (pan) {
+      const position = ac.createStereoPanner();
+      position.pan.value = clamp(pan, -1, 1);
+      cut.connect(position).connect(out);
     } else cut.connect(out);
-    let t = max(0.025, min(seconds, (data.duration - offset) / rate));
-    out.gain.setValueAtTime(0.00001, at);
-    out.gain.linearRampToValueAtTime(level * amp, at + 0.009);
-    out.gain.setValueAtTime(level * amp, at + t * 0.65);
-    out.gain.exponentialRampToValueAtTime(0.00001, at + t);
-    src.start(at, offset);
-    src.stop(at + t + 0.01);
-    src.onended = () => {
-      out.disconnect();
-      src.disconnect();
-      cut.disconnect();
-      pos?.disconnect();
-    };
+    const duration = min(seconds, source.buffer.duration / rate);
+    out.gain.setValueAtTime(0, at);
+    out.gain.linearRampToValueAtTime(level, at + 0.004);
+    out.gain.setValueAtTime(level, at + duration * 0.65);
+    out.gain.exponentialRampToValueAtTime(0.00001, at + duration);
+    source.start(at);
+    source.stop(at + duration);
   }
-  function bed(k, level, pitch, hz, a = 0, b = 1, id = k, mode = 'lowpass', output = fxBus) {
-    if (!bank[k]) return;
-    let { data, amp } = bank[k],
-      l = loops[id],
-      now = ac.currentTime;
-    if (!l) {
-      let source = ac.createBufferSource(),
-        cut = ac.createBiquadFilter(),
-        bus = gain(0, output);
-      source.buffer = data;
+  function bed(key, volume, pitch, hz, output = driveFilter, id = key, mode = 'lowpass') {
+    const now = ac.currentTime;
+    let loop = loops[id];
+    if (!loop) {
+      const source = ac.createBufferSource();
+      const cut = ac.createBiquadFilter();
+      const bus = gain(0, output);
+      source.buffer = bank[key];
       source.loop = true;
-      source.loopStart = a * data.duration;
-      source.loopEnd = b * data.duration;
+      source.playbackRate.value = pitch;
       cut.type = mode;
       cut.Q.value = mode === 'bandpass' ? 0.96 : 0.61;
-      source.connect(cut);
-      cut.connect(bus);
-      source.start(now, source.loopStart);
-      l = loops[id] = { source, cut, bus };
+      source.connect(cut).connect(bus);
+      source.start(now);
+      loop = loops[id] = { source, cut, bus };
     }
-    l.bus.gain.setTargetAtTime(level * amp, now, 0.039);
-    l.source.playbackRate.setTargetAtTime(pitch, now, 0.058);
-    l.cut.frequency.setTargetAtTime(hz, now, 0.094);
+    loop.bus.gain.setTargetAtTime(volume, now, 0.039);
+    loop.source.playbackRate.setTargetAtTime(pitch, now, 0.04);
+    loop.cut.frequency.setTargetAtTime(hz, now, 0.094);
   }
-  let prevPedal = 0,
-    prevBoost = 0,
-    exhaustAt = -1;
-  function sound(dt, gas, slide, nos) {
-    musicLevel();
-    if (!ac || session.paused) return;
-    let s = abs(taxi.speed),
-      r = clamp((taxi.engineRPM - 840) / 6100),
-      texture = +$('roadSound').value / 100;
-    motorLoad = lerp(motorLoad, gas * (taxi.shiftDelay ? 0.28 : 1), 1 - exp(-dt * 15));
-    let quiet = cabinMute() * impactGain();
-    ambience(dt, texture * ($('sfx').value / 100) * quiet);
-    fxBus.gain.setTargetAtTime(
-      ($('sfx').value / 100) * (1 - 0.21 * bonus.flowFX) * quiet * (1 - weather.ice * 0.21),
-      ac.currentTime,
-      0.079,
-    );
-    let pull = motorLoad,
-      rev = smooth(r),
-      motion = clamp(s / 31),
-      overrun = motion * (1 - pull);
-    if (prevPedal && !gas && r > 0.52 && session.time > exhaustAt) {
-      exhaustAt = session.time + 0.72;
-      playFX('engine', 0.19 * r, 0.84 + 0.25 * r, 0.023, 0.33, -0.23, 1280);
+
+  let offered = null;
+  let passenger = false;
+  function chimes(notes, level, output) {
+    notes.forEach((note, i) => playFX('chime', level, 2 ** (note / 12), 0.105 * i, 0.65, 0, 3600, output));
+  }
+  let phasing = false;
+  let diveAt = -Infinity;
+  let nextShift = 0;
+  let nextPass = 0;
+  function shiftFrequency() {
+    const now = ac.currentTime;
+    phasing = Boolean(session.phantom);
+    const cutoff = driveFilter.frequency;
+    cutoff.cancelScheduledValues(now);
+    if (phasing) {
+      diveAt = now;
+      cutoff.setTargetAtTime(175, now, 0.016);
+      cutoff.setTargetAtTime(730, now + 0.21, 0.3);
+    } else cutoff.setTargetAtTime(ac.sampleRate / 2, now, 0.035);
+    if (now < nextShift) return;
+    nextShift = now + 0.14;
+    if (phasing) playFX('dive', 0.23, 1, 0, 0.48, -0.18, 4300);
+    else playFX('relay', 0.21, 1.49, 0, 0.22, 0.26, 5200);
+  }
+  function phasePass(chain = 1) {
+    const now = ac.currentTime;
+    if (now < nextPass || muted || +$('sfx').value === 0) return;
+    // User tracks have no chord map. Use the district's opening chord.
+    const track = score ? library[songIndex] : MidnightScore.tracks[weather.region];
+    const gap = 7.5 / track.bpm;
+    nextPass = now + gap;
+    const step = mod(chain - 1, 4);
+    const pan = step % 2 ? 0.54 : -0.54;
+    function ping(index, delay, level, side) {
+      const chord = score?.chordAt(now + delay) ?? track.chords[0];
+      const midi = chord[1 + index % 4] + (index < 4 ? 12 : 24);
+      playFX('phase', level, 2 ** ((midi - 72) / 12), delay, 0.33, side, 5100);
     }
-    if (prevBoost > 0.77 && nos < prevBoost && nos < 0.94) playFX('drive', 0.17, 1.24, 0, 0.33, 0.21, 2600);
-    prevPedal = gas;
-    prevBoost = nos;
-    bed(
-      'engine',
-      0.215 + 0.172 * pull + 0.09 * rev,
-      0.81 + 1.69 * r,
-      525 + 1370 * pull + 1220 * rev,
-      0.12,
-      0.86,
-    );
-    bed(
-      'engine',
-      0.038 + 0.21 * pull * rev + 0.118 * overrun,
-      0.56 + 1.23 * r,
-      180 + 390 * rev,
-      0.27,
-      0.72,
-      'low',
-      'bandpass',
-    );
-    bed(
-      'drive',
-      0.021 + 0.19 * rev + 0.158 * pull + 0.092 * trafficState.rumble,
-      0.64 + 1.03 * r,
-      650 + 1850 * r + 930 * pull,
-      0.48,
-      0.81,
-    );
-    bed(
-      'drive',
-      nos * (0.22 + rev * 0.09),
-      1.24 + 0.73 * r,
-      1480 + 1720 * nos,
-      0.58,
-      0.88,
-      'boost',
-      'bandpass',
-    );
-    const lateralLoad = smooth((abs(taxi.lateralAcceleration) - 9) / 17);
-    const slip = taxi.tireSlip;
-    const squeal = clamp(0.15 * lateralLoad + 0.62 * slip + 0.15 * slide + taxi.brake * 0.1 * motion);
-    bed(
-      'rubber',
-      texture * squeal * 0.84,
-      0.68 + 0.28 * slip + 0.21 * motion + 0.14 * r,
-      1240 + 2250 * slip + 380 * pull,
-      0.17,
-      0.71,
-    );
+    ping(step, 0, 0.24, pan);
+    ping(step + 2, gap, 0.2, -pan);
+  }
+  function cues(preview = false) {
+    const bus = preview ? ambientBus : fxBus;
+    if (!preview) {
+      if (phasing !== Boolean(session.phantom)) shiftFrequency();
+      const offer = !trip.riding && !trip.boarding && !trip.leaving && trip.target;
+      if (offer && offered !== offer) {
+        playFX('relay', 0.32, 1, 0, 0.33, -0.22, 3700);
+        chimes([-5, 2], 0.16, bus);
+      }
+      if (!passenger && trip.riding) chimes([2, -5], 0.12, bus);
+      offered = offer;
+      passenger = trip.riding;
+    }
+    for (const event of session.events) {
+      if (!preview && event.type === 'phasePass') phasePass(event.chain);
+      if (event.type === 'rewind') {
+        const speed = clamp(5 / (session.tapeSeconds || 5), 1, 2.1);
+        playFX('relay', 0.34, 1.23, 0, 0.24, -0.3, 3800, bus);
+        playFX('rewind', 0.22, speed, 0.03, 1.28, 0, 4900, bus);
+      }
+      if (event.type === 'choice') playFX('relay', 0.37, event.choice ? 0.83 : 1.22, 0, 0.34, -0.28, 3800, bus);
+      if (event.type === 'fare') chimes([2, 6, 9], 0.19, bus);
+      if (event.type === 'victory') chimes([-5, 2, 6, 9, 14], 0.21, bus);
+      if (event.type === 'drift') chimes([2, 9], 0.096, bus);
+      if (event.type === 'landing' && event.clean) chimes([2, 6], 0.11, bus);
+    }
   }
   function impactGain() {
     return 1 - 0.69 * smooth((camera.impact - 0.26) / 0.74);
   }
+  let prevPedal = 0;
+  let prevBoost = 0;
+  let exhaustAt = -1;
+  let motorLoad = 0;
+  function sound(dt, gas, slide, nos) {
+    musicLevel();
+    if (!ac || session.paused) return;
+    const motion = clamp(abs(taxi.speed) / 31);
+    const pitch = taxi.engineRPM / 2400;
+    const rev = smooth((taxi.engineRPM - 840) / 6100);
+    const texture = $('roadSound').value / 100;
+    const quiet = impactGain() * ($('sfx').value / 100);
+    motorLoad = lerp(motorLoad, gas * (taxi.shiftDelay ? 0.28 : 1), 1 - exp(-dt * 15));
+    ambience(dt, texture * quiet);
+    cues();
+    if (score) {
+      const urgency = state.sunrise?.active ? 0.2 + 0.8 * state.sunrise.dawn : 0;
+      const energy = clamp(0.67 * motion + 0.54 * nos + 0.61 * bonus.flowFX + (session.race ? 0.48 : urgency));
+      if (score.update(energy)) nextDJ();
+    }
+    fxBus.gain.setTargetAtTime(quiet * (1 - 0.21 * bonus.flowFX) * (1 - weather.ice * 0.21), ac.currentTime, 0.079);
+    if (prevPedal && !gas && rev > 0.47 && session.time > exhaustAt) {
+      exhaustAt = session.time + 0.72;
+      playFX('boom', 0.21 * rev, 1.8, 0.023, 0.23, -0.23, 1280);
+    }
+    if (prevBoost > 0.77 && nos < prevBoost && nos < 0.94) playFX('drive', 0.22, 1.24, 0, 0.33, 0.21, 2600);
+    prevPedal = gas;
+    prevBoost = nos;
+    bed('engine', 0.18 + 0.18 * motorLoad + 0.064 * rev, pitch, 410 + 1340 * motorLoad + 880 * rev);
+    const intake = 0.08 + 0.12 * motorLoad * rev + 0.122 * motion * (1 - motorLoad);
+    bed('engine', intake, pitch, 150 + 365 * rev, driveFilter, 'intake', 'bandpass');
+    const roll = 0.048 + 0.25 * motion + 0.11 * weather.rain * motion + 0.16 * trafficState.rumble;
+    bed('drive', roll * texture, 0.61 + 0.95 * motion, 730 + 1740 * motion);
+    bed('drive', nos * (0.32 + rev * 0.1), 1.42 + 0.83 * rev, 1480 + 1720 * nos, driveFilter, 'boost', 'bandpass');
+    const cornering = smooth((abs(taxi.lateralAcceleration) - 9) / 17);
+    const slip = taxi.tireSlip;
+    const squeal = clamp(0.15 * cornering + 0.62 * slip + 0.15 * slide + taxi.brake * 0.1 * motion);
+    bed('rubber', texture * squeal * 0.84, 0.68 + 0.28 * slip + 0.21 * motion + 0.14 * rev, 1240 + 2250 * slip);
+  }
   function audition(enabled) {
+    if (enabled && !ac) startAudio();
     if (!ac) return;
-    fxBus.gain.cancelScheduledValues(ac.currentTime);
-    fxBus.gain.setValueAtTime(0, ac.currentTime);
+    for (const bus of [fxBus, musicBus]) {
+      bus.gain.cancelScheduledValues(ac.currentTime);
+      bus.gain.setValueAtTime(0, ac.currentTime);
+    }
     ambientBus.gain.setTargetAtTime(0, ac.currentTime, 0.027);
     if (enabled) ac.resume();
     else ac.suspend();
@@ -242,164 +288,131 @@ function createAudio(state) {
   function preview(dt) {
     if (ac && art.preview.sound) {
       ambience(dt, ($('roadSound').value / 100) * ($('sfx').value / 100) * impactGain());
+      cues(true);
     }
   }
+
   function audioLevels() {
     $('wave').setAttribute('d', muted ? 'M16 9l6 6m0-6-6 6' : 'M16 8q4 4 0 8m3-11q7 7 0 14');
-    $('track').textContent = playing ? nowTitle : 'Выкл.';
-    $('eq').classList.toggle('play', playing && !muted && !session.paused && +$('music').value > 0);
+    $('track').textContent = playing ? library[songIndex].title : localize('Выкл.', 'Off');
+    $('eq').classList.toggle('play', playing && !muted && session.running && !session.paused && +$('music').value > 0);
     if (!ac) return;
-    mix.gain.setTargetAtTime(muted ? 0 : 0.82, ac.currentTime, 0.032);
+    mix.gain.setTargetAtTime(muted ? 0 : 0.88, ac.currentTime, 0.032);
     fxBus.gain.setTargetAtTime($('sfx').value / 100, ac.currentTime, 0.05);
   }
-  const deck = $('song');
-  const library = [
-    { title: 'Bernard Herrmann — Main Title' },
-    { title: 'berlioz, Ted Jasper — deep in it' },
-    { title: 'MF DOOM, Pebbles The Invisible Girl — Doomsday' },
-    { title: 'Aphex Twin — Xtal' },
-    { title: 'Jonny Greenwood — House of Woodcock' },
-    { title: 'Big Brother & The Holding Company, Janis Joplin — Summertime' },
-    { title: 'Aphex Twin — Pulsewidth' },
-    { title: 'The Game, 50 Cent — Hate It Or Love It' },
-    { title: 'A$AP Rocky — Tailor Swif' },
-    { title: 'Funkadelic — Maggot Brain' },
-    { title: 'Radiohead — Everything In Its Right Place' },
-    { title: 'Aphex Twin — Flim' },
-    { title: 'Sachiko Kanenobu — 青い魚' },
-    { title: 'Yuriy Loza — Плот' },
-  ];
-  let songIndex = 0,
-    nowTitle = library[0].title;
-  for (let title of [
-    '高橋 洋子 — The Cruel Angel’s Thesis (Director’s Edit)',
-    'SEATBELTS — Rush',
-    'Кино — Спокойная ночь',
-    "Ozoda — Ko'k jiguli",
-    'Bu Qala — Samarqand Osh',
-    'fakemink — Blow Me',
-    'Dean Blunt, TYSON — Rinsed',
-  ])
-    library.push({ title });
   function musicLevel() {
-    let v = playing && !muted ? +$('music').value * 0.0074 : 0;
-    deck.volume = clamp(v * (speechUntil > session.time ? 0.34 : 1) * cabinVolume() * impactGain());
+    const level = playing && !muted ? $('music').value / 100 : 0;
+    const duck = speechUntil > session.time || session.rewinding ? 0.31 : 1;
+    const dive = phasing ? (1 - smooth((ac.currentTime - diveAt) / 0.82)) * ($('sfx').value / 100) : 0;
+    const volume = level * duck * impactGain() * (1 - 0.28 * (state.sunrise?.dawn || 0)) * (1 - 0.48 * dive);
+    if (ac) musicBus.gain.setTargetAtTime(volume, ac.currentTime, 0.067);
+    if (library[songIndex].url) deck.volume = clamp(volume * 0.74);
   }
   function playSong() {
-    if (!playing || session.paused) return;
+    if (!playing || session.paused || !session.running) return;
     musicLevel();
-    let requested = songIndex;
-    deck.play()?.catch((e) => {
-      if (e.name === 'AbortError' || session.paused || !playing || requested !== songIndex) return;
-      session.hint('Запись не открылась · попробуй Chrome', 4);
+    if (!library[songIndex].url) {
+      if (radio && !score) score = radio.play(library[songIndex]);
+      return;
+    }
+    const requested = songIndex;
+    deck.play()?.catch((error) => {
+      if (error.name === 'AbortError' || session.paused || !playing || requested !== songIndex) return;
+      session.hint(localize('Запись не открылась · включён городской эфир', 'Couldn’t play that track · Back to city radio'), 4);
+      switchSong(weather.region, false);
     });
   }
-  function openRadio() {
-    deck.src = mediaURL(songIndex);
-    playSong();
-  }
-  function switchSong(n, dj = true) {
+  function stopSong() {
     deck.pause();
-    songIndex = mod(n, library.length);
+    score?.stop(session.paused);
+    score = null;
+  }
+  function switchSong(index, dj = true) {
+    stopSong();
+    songIndex = mod(index, library.length);
     selection.value = String(songIndex);
-    nowTitle = library[songIndex].title;
-    deck.src = mediaURL(songIndex);
-    if (
-      dj &&
-      playing &&
-      !session.paused &&
-      session.running &&
-      trip.subtitleTime < session.time &&
-      $('dj').checked
-    ) {
-      words(
-        [
-          'Полночь. Вы на волне девяносто семь и семь.',
-          'Тем, кто ещё в пути. Следующая запись для вас.',
-          'За окном ' + names[weather.region] + '. Оставайтесь с нами.',
-        ][floor(rnd() * 3)],
-        4.6,
-      );
+    if (library[songIndex].url) deck.src = library[songIndex].url;
+    if (dj && playing && !session.paused && session.running && !trip.riding &&
+        !trip.leaving && trip.subtitleTime < session.time && $('dj').checked) {
+      const lines = english ? [
+        'Beacon here. Two short honks if you can hear me.',
+        'For everyone still on the road, this next one’s yours.',
+        'That’s ' + Districts.names[weather.region] + ' outside your window. Stay with us.',
+      ] : [
+        'Позывной «Маяк». Дайте два коротких, если слышите.',
+        'Тем, кто ещё в пути. Следующая запись для вас.',
+        'За окном ' + Districts.names[weather.region] + '. Оставайтесь с нами.',
+      ];
+      words(lines[songIndex % lines.length], 4.6);
     }
     audioLevels();
     playSong();
   }
-  deck.onended = nextDJ;
-  $('files').onchange = (e) => {
-    let count = 0;
-    for (let f of e.target.files) {
-      if (!f.type.startsWith('audio/') && !/\.(mp3|aac|wav|m4a|ogg|flac)$/i.test(f.name)) continue;
-      library.push({ url: URL.createObjectURL(f), title: f.name.replace(/\.[^.]+$/, '') });
-      count++;
-    }
-    $('fileinfo').textContent = count ? 'В эфире · записей ' + library.length : 'Выбери аудиофайлы';
-    fillStation();
-    if (count) switchSong(library.length - count, false);
-    e.target.value = '';
-  };
+  function nextDJ() {
+    switchSong(songIndex + 1);
+  }
+  function regional(force = false) {
+    if (!force && weather.region === lastArea) return;
+    if (force) silenceVoice();
+    lastArea = weather.region;
+    if (songIndex !== lastArea && !library[songIndex].url) switchSong(lastArea, false);
+  }
   function musicToggle() {
     playing = !playing;
-    startAudio();
-    if (!playing) deck.pause();
-    else playSong();
+    if (playing) playSong();
+    else stopSong();
     audioLevels();
     musicLevel();
+    saveSettings();
   }
   function mute() {
     muted = !muted;
     audioLevels();
     musicLevel();
-    if (muted) window.speechSynthesis?.cancel();
+    if (muted) silenceVoice();
+    saveSettings();
   }
-  const selection = $('station');
   function fillStation() {
     selection.textContent = '';
     library.forEach(({ title }, i) => {
-      let option = document.createElement('option');
+      const option = document.createElement('option');
       option.value = i;
       option.textContent = String(i + 1).padStart(2, '0') + '   ' + title;
       selection.appendChild(option);
     });
     selection.value = String(songIndex);
   }
-  function mediaURL(index) {
-    return library[index].url || 'assets/music/track-' + index + '.m4a';
-  }
-  const lists = [
-      [0, 1, 2, 5],
-      [19, 20, 4],
-      [3, 6, 1],
-      [8, 7, 2],
-      [16, 13, 10, 9, 11],
-      [12, 11, 3],
-      [14, 15],
-      [17, 18],
-    ],
-    visits = Array(8).fill(0);
-  function nextDJ() {
-    let q = lists[weather.region],
-      i = q.indexOf(songIndex);
-    switchSong(q[(i + 1) % q.length]);
-  }
+  deck.onended = nextDJ;
+  $('files').onchange = (event) => {
+    let count = 0;
+    for (const file of event.target.files) {
+      if (!file.type.startsWith('audio/') && !/\.(mp3|aac|wav|m4a|ogg|flac)$/i.test(file.name)) continue;
+      library.push({ url: URL.createObjectURL(file), title: file.name.replace(/\.[^.]+$/, '') });
+      count++;
+    }
+    $('fileinfo').textContent = count
+      ? localize('В эфире · записей ' + library.length, 'On air · ' + library.length + ' tracks')
+      : localize('Выбери аудиофайлы', 'Choose audio files');
+    if (count) {
+      fillStation();
+      selection.value = String(library.length - count);
+      selection.onchange();
+    }
+    event.target.value = '';
+  };
   selection.onchange = () => {
     playing = true;
     switchSong(+selection.value, false);
+    saveSettings();
   };
   fillStation();
-  let lastArea = 0;
-  function regional(force = false) {
-    if (!force && weather.region === lastArea) return;
-    lastArea = weather.region;
-    let q = lists[weather.region],
-      n = q[visits[weather.region]++ % q.length];
-    if (n !== songIndex || force) switchSong(n, false);
-  }
+  audioLevels();
 
   function setPaused(paused) {
     if (paused) {
       deck.pause();
       ac?.suspend();
-      window.speechSynthesis?.cancel();
+      silenceVoice();
     } else {
       ac?.resume();
       playSong();
@@ -412,6 +425,8 @@ function createAudio(state) {
       if (ac?.state === 'suspended') ac.resume();
     },
     mute,
+    narrate,
+    silenceVoice,
     words,
     startAudio,
     playFX,

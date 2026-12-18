@@ -201,6 +201,9 @@ const VehicleCollision = (() => {
       if (body.npc) body.contacted = true;
       const { closing, normal } = result;
       if (body.npc && (!mobile || mobile.npc)) continue;
+      // The jump system scores upright touchdowns. Only a rollover or an
+      // obstacle should register a second impact against the passenger's fare.
+      if (!obstacle && frame.up[2] > 0.92 && normal[2] > 0.92) continue;
       const sign = body.npc ? -1 : 1;
       if (closing > (mobile ? 1.3 : 2.5)) dent(closing, sign * normal[0], sign * normal[1]);
     }
@@ -260,6 +263,21 @@ const VehicleCollision = (() => {
           continue;
         }
         hit = resolve(body, sample, dent, pass > 0);
+        // A grazing pair can be separating in relative velocity while each
+        // swept hull still meets the other's old position. Advance to the
+        // tangent of the contact instead of pinning both cars on that frame.
+        if (!hit && !clear && sample.groups.length === 1 && sample.groups[0].obstacle?.vehicle) {
+          const points = sample.groups[0].points;
+          const { normal, depth } = points.reduce((a, b) => a.depth > b.depth ? a : b);
+          if (depth < 0.1 && abs(normal[2]) < 0.3) {
+            const tangent = {
+              ...pose,
+              x: pose.x + normal[0] * (depth * 1.15 + 0.002),
+              z: pose.z + normal[1] * (depth * 1.15 + 0.002),
+            };
+            if (!contacts(car, tangent, obstacles, roadAt).groups.length) return tangent;
+          }
+        }
         // The second body can still be waiting for its own step. Stop at
         // the last clear pose if the pair has already separated in velocity.
         if (
